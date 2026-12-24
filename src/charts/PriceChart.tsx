@@ -147,9 +147,9 @@ function Plot({ box, width, clip, lines, format, height, onScrub, title, hero, s
             {cur == null && ends.map(e => <circle key={e.i} cx={e.x} cy={e.y} r={4} fill={stroke(e.i)} stroke="var(--bg)" strokeWidth={2} />)}
             {cur != null && lines.map((l, i) => { const v = at(l, cur); return v == null ? null : <circle key={l.id} cx={sx} cy={Y(v)} r={5} fill={stroke(i)} stroke="var(--bg)" strokeWidth={2} /> })}
             {endLabels && apart && ends.map(e => <text key={e.i} x={width - R + 10} y={e.y + 4} fontSize={12} fill="var(--ink2)">{e.label.length > 18 ? e.label.slice(0, 17) + '…' : e.label}</text>)}
-            {cur != null
+            {cur != null && hero && single
               ? <text x={clamp(sx, L + 26, width - 30)} y={12} textAnchor="middle" fontSize={12} fill="var(--ink2)">{monthLabel(cur)}</text>
-              : fc && pct != null && <text x={width - R} y={12} textAnchor="end" fontSize={12} fill="var(--ink2)">Zillow forecast {pct > 0 ? '+' : pct < 0 ? '−' : ''}{Math.abs(pct).toFixed(1)}% to {fmtY(fc.v)}</text>}
+              : cur == null && fc && pct != null && <text x={width - R} y={12} textAnchor="end" fontSize={12} fill="var(--ink2)">Zillow forecast {pct > 0 ? '+' : pct < 0 ? '−' : ''}{Math.abs(pct).toFixed(1)}% to {fmtY(fc.v)}</text>}
           </svg>
         )}
         {cur != null && !(hero && single) && <Tip x={sx} y={T} width={width} title={monthLabel(cur)} rows={lines.map((l, i) => ({ label: l.label, value: show(at(l, cur), format), color: stroke(i) }))} />}

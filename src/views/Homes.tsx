@@ -5,7 +5,7 @@ import type { Listing, PropertyType } from '../lib/types'
 import { stash, useStore } from '../lib/store'
 import { makeScorer } from '../lib/score'
 import { payment } from '../lib/finance'
-import { mergeListings, portalLinks, searchRealtor, searchRentcast } from '../live/listings'
+import { mergeListings, portalLinks, rentcastUsage, searchRealtor, searchRentcast } from '../live/listings'
 import { aerialUrl } from '../live/imagery'
 import { ZipMap } from '../charts'
 import { cx, num, usd, usdK } from '../lib/format'
@@ -28,11 +28,11 @@ export default function Homes({ core, zip }: { core: Core; zip: string }) {
     setRes(null); if (!has) return
     const c = new AbortController(); setBusy(true)
     const q = { zip, priceMax: Math.floor(cap) || undefined, beds: b.beds || undefined, baths: b.baths || undefined, types: b.types as PropertyType[], sqftMin: b.minSqft ?? undefined }
-    Promise.allSettled([st.rentcastKey ? searchRentcast(st.rentcastKey, q) : Promise.resolve([] as Listing[]), st.rapidKey ? searchRealtor(st.rapidKey, q) : Promise.resolve([] as Listing[])]).then(([a, d]) => {
+    const none = { data: [] as Listing[], error: null }
+    Promise.all([st.rentcastKey ? searchRentcast(st.rentcastKey, q, 50, { signal: c.signal }) : none, st.rapidKey ? searchRealtor(st.rapidKey, q, 50, { signal: c.signal }) : none]).then(([a, d]) => {
       if (c.signal.aborted) return
-      const errs = [a, d].filter(x => x.status === 'rejected').map(x => String((x as PromiseRejectedResult).reason?.message ?? 'Listing search failed'))
-      const ls = mergeListings(a.status === 'fulfilled' ? a.value : [], d.status === 'fulfilled' ? d.value : []).filter(l => !b.newerThan || !l.yearBuilt || l.yearBuilt >= b.newerThan)
-      stash(ls); setRes({ listings: ls, error: errs.join(' ') || undefined }); setBusy(false)
+      const ls = mergeListings(a.data, d.data).filter(l => !b.newerThan || !l.yearBuilt || l.yearBuilt >= b.newerThan)
+      stash(ls); setRes({ listings: ls, error: [a.error?.message, d.error?.message].filter(Boolean).join(' ') || undefined }); setBusy(false)
     }); return () => c.abort()
   }, [zip, st.rentcastKey, st.rapidKey]) // eslint-disable-line
   const mine = saved.filter(l => l.zip === zip), all = useMemo(() => { const seen = new Set((res?.listings ?? []).map(l => l.id)); const l = [...(res?.listings ?? []), ...mine.filter(m => !seen.has(m.id))]; const v = (x: Listing) => sort === 'new' ? x.dom ?? 999 : sort === 'ppsf' ? (x.price ?? 1e9) / (x.sqft ?? 1) : x.price ?? 1e9; return l.sort((a, c) => v(a) - v(c)) }, [res, mine.length, sort]) // eslint-disable-line
@@ -40,6 +40,7 @@ export default function Homes({ core, zip }: { core: Core; zip: string }) {
   const links = portalLinks({ city: z.city, state: z.state, zip, priceMax: Math.floor(cap), beds: b.beds })
   return <main className="mx-auto max-w-7xl px-5 pb-24 pt-8"><h1 className="text-[clamp(1.8rem,4vw,2.75rem)] font-semibold tracking-[-.03em]">Homes in {z.city} {zip}</h1><p className="mt-1 text-ink2">Up to {usdK(cap)}, which keeps you near {usd(b.money.monthly)} a month here{b.beds ? `, with ${b.beds}+ bedrooms` : ''}. <button type="button" className="underline" onClick={() => go(`/zip/${zip}`)}>About this area</button></p>
     <div className="mt-6 flex flex-wrap gap-2">{links.map((l: { name: string; url: string }) => <a key={l.name} href={l.url} target="_blank" rel="noreferrer" className="inline-flex min-h-11 items-center gap-2 rounded-full border border-line px-4 text-sm font-semibold hover:bg-raised">{l.name}<ExternalLink size={14} /></a>)}</div>
+    {!!st.rentcastKey && <p className="mt-3 text-[13px] text-ink3">{rentcastUsage().left} of {rentcastUsage().limit} free RentCast searches left this month. Results are kept for a day.</p>}
     {!has && <div className="mt-8 rounded-3xl bg-surface p-7 ring-1 ring-line"><h2 className="text-xl font-semibold">Bring listings into HomeScout</h2><p className="mt-2 max-w-[65ch] text-ink2">Zillow and Redfin do not offer the public a listings feed. You have two ways to see homes here, analyzed against your numbers.</p><div className="mt-6 grid gap-6 md:grid-cols-2"><div><h3 className="font-semibold">Clip any listing you are viewing</h3><p className="mt-1 text-sm text-ink2">A bookmark button that sends a Zillow, Redfin or Realtor.com page here, photos included. Free, no account.</p><Btn className="mt-4" onClick={() => go('/sources')}>Set up the clipper</Btn></div><div><h3 className="font-semibold">Connect a live listings feed</h3><p className="mt-1 text-sm text-ink2">RentCast has a free tier of 50 searches a month. Add a Realtor.com data key for photos.</p><Btn kind="ghost" className="mt-4" onClick={() => go('/sources')}>Add a key</Btn></div></div></div>}
     {res?.error && <p role="alert" className="mt-6 rounded-2xl bg-surface p-4 text-sm text-down ring-1 ring-line">{res.error}</p>}
     {busy && <div className="mt-8 grid gap-5 sm:grid-cols-2 lg:grid-cols-3">{[1, 2, 3].map(i => <Skel key={i} className="h-80" />)}</div>}

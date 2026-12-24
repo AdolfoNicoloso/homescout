@@ -157,7 +157,7 @@ export default function ZipMap(props: ZipMapProps) {
     const install = () => {
       if (g.getSource('hs-pts')) return
       const layers = g.getStyle().layers
-      const label = layers.find(l => l.type === 'symbol')?.id
+      const label = layers[layers.findLastIndex(l => l.type !== 'symbol') + 1]?.id // place names, above every road
       const road = layers.find(l => /^(tunnel|aeroway|road|highway)/.test(l.id))?.id ?? label
       const ink = cssVar('--ink'), bg = cssVar('--bg')
       g.addSource('hs-sat', { type: 'raster', tiles: ['https://services.arcgisonline.com/arcgis/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}'], tileSize: 256, maxzoom: 19, attribution: ESRI })
@@ -180,6 +180,9 @@ export default function ZipMap(props: ZipMapProps) {
       paint(); polys(); setReady(n => n + 1)
     }
 
+    // On small screens the credits would sit on the legend, so they fold into their (i) button after being shown.
+    let fold = 0
+    g.once('idle', () => { fold = window.setTimeout(() => { if (el.clientWidth < 640) el.querySelector('.maplibregl-ctrl-attrib')?.classList.remove('maplibregl-compact-show') }, 4000) })
     let timer = 0, ctl: AbortController | null = null, outCtl: AbortController | null = null, outZip = ''
     const load = () => {
       setFar(g.getZoom() < 10)
@@ -254,12 +257,12 @@ export default function ZipMap(props: ZipMapProps) {
     }
 
     let fellBack = false
-    g.on('style.load', () => { install(); load() })
+    g.on('style.load', () => { fellBack = false; install(); load() })
     g.on('error', () => { // basemap unreachable: keep the data on a plain ground
       if (!fellBack && !g.getSource('hs-pts') && !g.isStyleLoaded()) { fellBack = true; g.setStyle(blank(), { diff: false }) }
     })
     g.on('moveend', load)
-    return () => { clearTimeout(timer); ctl?.abort(); outCtl?.abort(); api.current = null; map.current = null; g.remove() }
+    return () => { clearTimeout(timer); clearTimeout(fold); ctl?.abort(); outCtl?.abort(); api.current = null; map.current = null; g.remove() }
   }, [])
 
   /* ---------- react to props ---------- */

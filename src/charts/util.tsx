@@ -153,7 +153,7 @@ export function Tip({ x, y = 0, width, title, rows, foot }: { x: number; y?: num
   const side = x > width / 2 ? { right: Math.max(0, width - x + 12) } : { left: Math.max(0, x + 12) }
   return (
     <div aria-hidden className="pointer-events-none absolute z-10 rounded-lg px-3 py-2 text-[12px]"
-      style={{ ...side, top: y, maxWidth: Math.max(140, width * 0.6), background: 'var(--raised)', border: '1px solid var(--line)', boxShadow: '0 6px 20px rgb(0 0 0 / .25)' }}>
+      style={{ ...side, top: y, maxWidth: Math.max(140, Math.max(x, width - x) - 12), background: 'var(--raised)', border: '1px solid var(--line)', boxShadow: '0 6px 20px rgb(0 0 0 / .25)' }}>
       <div className="mb-1 text-ink2">{title}</div>
       {rows.map((r, i) => (
         <div key={i} className="flex items-center gap-2 leading-5">
