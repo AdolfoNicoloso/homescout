@@ -5,7 +5,7 @@ const base = import.meta.env.BASE_URL + 'data/'
 /** Static hosting answers the odd 503, so retry anything but a real 404. */
 async function getJson(path: string, tries = 3): Promise<unknown> {
   for (let i = 0; ; i++) {
-    try { const r = await fetch(base + path); if (r.ok) return await r.json(); if (r.status === 404) throw Object.assign(new Error(`${path}: 404`), { final: true }); throw new Error(`${path}: ${r.status}`) }
+    try { const r = await fetch(base + path, { cache: 'no-cache' }); if (r.ok) return await r.json(); if (r.status === 404) throw Object.assign(new Error(`${path}: 404`), { final: true }); throw new Error(`${path}: ${r.status}`) }
     catch (e) { if (i + 1 >= tries || (e as { final?: boolean }).final) throw e; await new Promise(r => setTimeout(r, 600 * 2 ** i)) }
   }
 }
