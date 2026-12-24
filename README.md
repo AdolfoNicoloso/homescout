@@ -13,7 +13,7 @@ A personal, visual house finder: answer eight questions, set your cash down and 
 
 ## Data
 
-Market data is prebuilt into `public/data` and refreshed on the 20th of each month by GitHub Actions. Flood zones, schools, walkability, nearby places, photos and optional listings are fetched live in the browser.
+Market data is prebuilt into `public/data` and refreshed on the 20th of each month by GitHub Actions. The mortgage rate alone is updated every Thursday (`node scripts/update-rate.mjs`). Flood zones, schools, walkability, nearby places, photos and optional listings are fetched live in the browser.
 
 | Source | Used for |
 |---|---|

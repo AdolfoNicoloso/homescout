@@ -24,7 +24,7 @@ export function MoneyInputs({ live, rateDate, zip, usTax, simple }: P & { simple
         <NumField label="HOA" prefix="$" suffix="/mo" step={25} value={m.hoa} onChange={v => set({ hoa: v ?? 0 })} />
         <NumField label="Insurance" suffix="% / yr" step={0.1} max={10} value={m.insuranceRate} onChange={v => set({ insuranceRate: v ?? 0 })} hint="Of price. Our assumption, get a quote." />
         <NumField label="Property tax" suffix="% / yr" step={0.1} max={10} value={m.taxRate} placeholder={zip?.taxRate != null ? zip.taxRate.toFixed(2) : 'Local'} onChange={v => set({ taxRate: v })} hint={zip ? `Census rate for ${zip.zip}: ${pct(zip.taxRate, 2)}. New owners can owe more.` : 'Blank uses each ZIP’s Census rate. New owners can owe more after a reassessment.'} />
-        <NumField label="Mortgage rate" suffix="%" step={0.125} max={25} value={m.rate} placeholder={live?.toFixed(2)} onChange={v => set({ rate: v })} hint={live ? `Blank uses the live ${live.toFixed(2)}% average${rateDate ? ` (${rateDate})` : ''}.` : 'Live rate unavailable.'} />
+        <NumField label="Mortgage rate" suffix="%" step={0.125} max={25} value={m.rate} placeholder={live?.toFixed(2)} onChange={v => set({ rate: v })} hint={live ? `Blank uses the latest ${live.toFixed(2)}% weekly average${rateDate ? ` (${rateDate})` : ''}.` : 'Current rate unavailable.'} />
         <NumField label="Price limit" prefix="$" step={10000} value={m.maxPrice} placeholder="None" onChange={v => set({ maxPrice: v || null })} />
         <NumField label="Household income" prefix="$" suffix="/yr" step={5000} value={m.income} placeholder="Optional" onChange={v => set({ income: v || null })} />
       </div>
@@ -54,9 +54,9 @@ export function Ticket({ price, live, rateDate, zip, hoa, onEdit, usTax }: P & {
   return <div className="rounded-2xl bg-surface p-5 ring-1 ring-line"><div className="text-sm text-ink2">All-in monthly at {usdK(price)}</div><div className="mt-1 text-4xl font-semibold tracking-tight">{usd(p.total)}</div>
     <div className={`mt-1 text-sm font-semibold ${diff <= 0 ? 'text-up' : 'text-down'}`}>{Math.abs(diff) < 1 ? 'Right on your target' : `${usd(Math.abs(diff))} ${diff < 0 ? 'under' : 'over'} your ${usd(m.monthly)} target`}</div>
     <div className="mt-5"><PayBar price={price} live={live} zip={zip} hoa={hoa} usTax={usTax} /></div>
-    <dl className="mt-5 space-y-2.5 border-t border-line pt-4 text-sm">{[['Down payment', `${usd(p.down)} (${pct(price ? p.down / price * 100 : 0, 0)})`], ['Loan', usd(p.loan)], ['Rate', `${pct(resolveRate(m, live), 2)}${m.rate == null && rateDate ? ' live average' : ''}`], ['Cash to close, est.', usd(p.cashToClose)], ['Your ceiling here', usd(Math.floor(cap / 1000) * 1000)]].map(([k, v]) => <div key={k} className="flex justify-between gap-3"><dt className="text-ink2">{k}</dt><dd className="num font-medium">{v}</dd></div>)}</dl>
+    <dl className="mt-5 space-y-2.5 border-t border-line pt-4 text-sm">{[['Down payment', `${usd(p.down)} (${pct(price ? p.down / price * 100 : 0, 0)})`], ['Loan', usd(p.loan)], ['Rate', `${pct(resolveRate(m, live), 2)}${m.rate == null && rateDate ? ' weekly average' : ''}`], ['Cash to close, est.', usd(p.cashToClose)], ['Your ceiling here', usd(Math.floor(cap / 1000) * 1000)]].map(([k, v]) => <div key={k} className="flex justify-between gap-3"><dt className="text-ink2">{k}</dt><dd className="num font-medium">{v}</dd></div>)}</dl>
     {p.taxAssumed && <p className="mt-3 text-[13px] text-warn">No Census tax rate here, so 1% is assumed.</p>}
-    {p.rateAssumed && <p className="mt-3 text-[13px] text-warn">The live mortgage rate is unavailable, so 6.5% is assumed. Enter your own to be exact.</p>}
+    {p.rateAssumed && <p className="mt-3 text-[13px] text-warn">The current mortgage rate is unavailable, so 6.5% is assumed. Enter your own to be exact.</p>}
     <Btn className="mt-5 w-full" onClick={onEdit}>Change my numbers</Btn></div>
 }
 export function RateSensitivity({ live, zip }: P) {

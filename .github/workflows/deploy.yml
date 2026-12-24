@@ -2,8 +2,11 @@ name: Refresh data and deploy
 on:
   push: { branches: [main] }
   workflow_dispatch:
-    inputs: { refresh: { description: Rebuild market data first, type: boolean, default: true } }
-  schedule: [{ cron: '17 9 20 * *' }]   # after Zillow and Redfin publish mid-month
+    inputs:
+      refresh: { description: What to refresh first, type: choice, options: [everything, mortgage rate, nothing], default: everything }
+  schedule:
+    - cron: '17 9 20 * *'    # everything, after Zillow and Redfin publish mid-month
+    - cron: '37 20 * * 4'    # mortgage rate only, Thursdays after Freddie Mac's weekly release
 permissions: { contents: write, pages: write, id-token: write }
 concurrency: { group: pages, cancel-in-progress: false }
 jobs:
@@ -17,9 +20,14 @@ jobs:
         with: { node-version: 22, cache: npm }
       - run: npm ci
       - name: Rebuild market data
-        if: github.event_name == 'schedule' || inputs.refresh
+        if: github.event.schedule == '17 9 20 * *' || inputs.refresh == 'everything'
+        run: npm run data
+      - name: Update mortgage rate
+        if: github.event.schedule == '37 20 * * 4' || inputs.refresh == 'mortgage rate'
+        run: node scripts/update-rate.mjs
+      - name: Check and save data
+        if: github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && inputs.refresh != 'nothing')
         run: |
-          npm run data
           node scripts/validate-data.mjs
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
