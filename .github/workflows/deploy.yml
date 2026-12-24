@@ -1,0 +1,34 @@
+name: Refresh data and deploy
+on:
+  push: { branches: [main] }
+  workflow_dispatch:
+    inputs: { refresh: { description: Rebuild market data first, type: boolean, default: true } }
+  schedule: [{ cron: '17 9 20 * *' }]   # after Zillow and Redfin publish mid-month
+permissions: { contents: write, pages: write, id-token: write }
+concurrency: { group: pages, cancel-in-progress: false }
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    environment: { name: github-pages, url: '${{ steps.d.outputs.page_url }}' }
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: 22, cache: npm }
+      - run: npm ci
+      - name: Rebuild market data
+        if: github.event_name == 'schedule' || inputs.refresh
+        run: |
+          npm run data
+          node scripts/validate-data.mjs
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add public/data scripts
+          git diff --cached --quiet || (git commit -m "Refresh market data" && git push)
+      - run: npx vitest run
+      - run: npm run build
+      - uses: actions/configure-pages@v5
+      - uses: actions/upload-pages-artifact@v3
+        with: { path: dist }
+      - id: d
+        uses: actions/deploy-pages@v4

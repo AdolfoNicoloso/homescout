@@ -9,3 +9,4 @@ button{cursor:pointer}
 .num{font-variant-numeric:tabular-nums}
 input[type=range]{accent-color:var(--accent);width:100%;height:28px}
 @media (prefers-reduced-motion:reduce){*,*::before,*::after{animation-duration:.01ms!important;transition-duration:.01ms!important}}
+.no-bar{scrollbar-width:none}.no-bar::-webkit-scrollbar{display:none}
