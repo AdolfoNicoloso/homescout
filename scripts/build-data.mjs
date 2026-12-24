@@ -1,7 +1,6 @@
 /**
  * Builds public/data/* from public sources (npm run data).
  *   --fresh            ignore the small parsed caches in .cache/
- *   CRIME_BUDGET=600   FBI agencies to fetch or refresh this run (0 = use scripts/cache-crime.json only)
  * Every source is isolated: a failure keeps that source's previous values and is recorded in meta.json.
  * Exits non-zero only when Zillow home values cannot be loaded.
  */
@@ -33,11 +32,13 @@ if (existsSync(join(DATA, 'history'))) for (const f of readdirSync(join(DATA, 'h
 
 const jobs = { zhvi: Z.zhvi, zori: Z.zori, zhvf: Z.forecast, hoods: Z.hoods, us: Z.national, redfin, geo: C.geo, acs: C.acs, permits: C.permits, epa: P.walk, fema: P.nri, chr: P.chr, fred: P.mortgage }
 const S = {}, errors = {}
-await Promise.all(Object.entries(jobs).map(async ([k, fn]) => {
+const run = async ([k, fn]) => {
   const t = Date.now()
   try { S[k] = await fn(); log('ok  ', k, `${((Date.now() - t) / 1000).toFixed(1)}s`) } catch (e) { errors[k] = String(e?.message ?? e).slice(0, 200); log('FAIL', k, errors[k]) }
-}))
+}
+await run(['zhvi', jobs.zhvi]) // everything hangs off this one, so stop at once if it fails
 if (!S.zhvi) { console.error('Zillow home values failed; nothing written:', errors.zhvi); process.exit(1) }
+await Promise.all(Object.entries(jobs).filter(([k]) => k !== 'zhvi').map(run))
 
 // ---- rows
 const pick = (id, zip, v) => Object.fromEntries(OWN[id].map(f => [f, (S[id] ? v?.[f] : prev.get(zip)?.[f]) ?? null]))
@@ -66,19 +67,32 @@ for (const [zip, z] of Object.entries(S.zhvi.zips).sort((a, b) => (a[0] < b[0] ?
 }
 if (rows.length < 20000) { console.error('Fewer than 20,000 ZIPs could be placed; nothing written'); process.exit(1) }
 
-// ---- crime: persistent store, topped up within the budget
+// ---- tax rate: ZIPs without any owner-occupied estimate take their county's rate
+const tax = { median: 0, aggregate: 0, county: 0, none: 0 }
+if (S.acs) for (const r of rows) {
+  const from = S.acs.zips[r.zip]?.taxFrom
+  if (from) { tax[from]++; continue }
+  r.taxRate = S.acs.county[S.geo?.zips[r.zip]?.region ?? r.fips]?.taxRate ?? null
+  tax[r.taxRate === null ? 'none' : 'county']++
+}
+
+// ---- crime: annual FBI tables merged into a small persistent store
 const STORE = join(ROOT, 'scripts', 'cache-crime.json')
-const store = readJson(STORE, { agencies: {}, states: {} })
-const save = () => writeAtomic(STORE, '{"states":' + JSON.stringify(store.states) + ',\n"agencies":{\n' + Object.keys(store.agencies).sort().map(k => JSON.stringify(k) + ':' + JSON.stringify(store.agencies[k])).join(',\n') + '\n}}\n')
-const budget = Number(process.env.CRIME_BUDGET ?? 600); let crimeNote = ''
-if (budget > 0) try { const r = await updateCrime(store, rows, { budget, now, save, log }); log('ok   fbi', JSON.stringify(r)) } catch (e) { errors.fbi = e.message; log('FAIL fbi', e.message) }
+const store = readJson(STORE, {}); let crimeNote = ''
+try {
+  await updateCrime(store, { today: now.toISOString().slice(0, 10), log })
+  const { cities, ...rest } = store
+  writeAtomic(STORE, JSON.stringify(rest).slice(0, -1) + ',"cities":{\n' + Object.keys(cities).sort().map(k => JSON.stringify(k) + ':' + JSON.stringify(cities[k])).join(',\n') + '\n}}\n')
+  log('ok   fbi')
+} catch (e) { errors.fbi = String(e.message ?? e); log('FAIL fbi', errors.fbi); for (const k of Object.keys(store)) delete store[k]; Object.assign(store, readJson(STORE, {})) }
 let crime = readJson(join(DATA, 'crime.json'), {}), levels = null
-if (Object.keys(store.states).length) {
+if (store.states && store.cities) {
   const countyPop = Object.fromEntries(Object.entries(S.acs?.county ?? {}).map(([k, v]) => [k, v.b01003]))
   const a = assignCrime(rows, store, countyPop)
   for (const r of rows) Object.assign(r, a.zips.get(r.zip))
   crime = a.trends; levels = a.n
-  crimeNote = `${levels.city} ZIPs use city police rates, ${levels.county} whole-county rates, ${levels.state} the state rate; ${Object.keys(crime).length} cities have a trend.`
+  const N = x => x.toLocaleString('en-US')
+  crimeNote = `${N(levels.city)} ZIPs use their city police rate, ${N(levels.county)} their county's agencies combined and ${N(levels.state)} only the state rate; ${N(Object.keys(crime).length)} cities have a trend.`
 } else for (const r of rows) Object.assign(r, Object.fromEntries(OWN.fbi.map(f => [f, prev.get(r.zip)?.[f] ?? null])))
 
 // ---- history, one file per ZIP prefix
@@ -113,7 +127,6 @@ const src = (id, name, url, asOf, coverage, note, job = id) => {
   const kept = bad && old(id) ? old(id) : null
   return { id, name, url, asOf: String((bad ? kept?.asOf : asOf) ?? 'unavailable'), coverage, ok: !bad, ...(bad || note ? { note: bad ? `Latest refresh failed (${bad}); ${kept ? 'showing the previous values' : 'no earlier values, so left blank'}.` : note } : {}) }
 }
-const storeEnds = Object.values(store.agencies).map(a => a.now?.end).filter(Boolean).sort()
 const meta = {
   generatedAt: now.toISOString(),
   sources: [
@@ -122,11 +135,11 @@ const meta = {
     src('zhvf', 'Zillow Home Value Forecast', 'https://www.zillow.com/research/data/', S.zhvf?.end, cov('forecast'), 'Zillow\'s own 12-month projection.'),
     src('hoods', 'Zillow neighborhood home values', 'https://www.zillow.com/research/data/', S.hoods?.end, S.hoods ? `${S.hoods.n.toLocaleString('en-US')} neighborhoods` : 'previous files kept'),
     src('redfin', 'Redfin Data Center', 'https://www.redfin.com/news/data-center/', S.redfin?.end, cov('medSale'), 'All figures cover a rolling three-month window ending in the month shown, so homes sold and active listings are three-month counts. Redfin no longer publishes price drops by ZIP. Impossible values (under $10,000, over $5,000 per square foot, over three years on market) are blank.'),
-    src('acs', 'Census American Community Survey', C.ACS_URL, '2020-2024 five-year', cov('income'), 'Survey estimates for Census ZIP areas. Tax rate is blank where the Census only reports a cap such as "$10,000 or more". Income is capped at $250,000, rent at $3,500, and year built at "1939 or earlier".'),
+    src('acs', 'Census American Community Survey', C.ACS_URL, '2020-2024 five-year', cov('income'), `Survey estimates for Census ZIP areas. Tax rate is median tax over median value; ${tax.aggregate.toLocaleString('en-US')} ZIPs where the Census caps or withholds a median (such as "$10,000 or more") use total taxes over total home value, and ${tax.county.toLocaleString('en-US')} with no ZIP figure use their county's rate. Income is capped at $250,000, rent at $3,500, and year built at "1939 or earlier".`),
     src('geo', 'Census Gazetteer and ZIP-to-county files', 'https://www.census.gov/geographies/reference-files.html', '2024', cov('lat'), 'ZIPs that cross county lines are assigned to the county holding most of their land.'),
     src('permits', 'Census Building Permits Survey', 'https://www.census.gov/construction/bps/', S.permits?.year, cov('permits'), 'County level.'),
     src('epa', 'EPA National Walkability Index', 'https://www.epa.gov/smartgrowth/smart-location-mapping', '2021', cov('walk'), 'Averaged from Census block groups by population.'),
-    src('fbi', 'FBI Crime Data Explorer', 'https://cde.ucr.cjis.gov/', storeEnds.at(-1), cov('violent'), crimeNote + ' Only fully reported 12-month periods are used; the state rate uses the latest full year.'),
+    src('fbi', 'FBI Crime Data Explorer', 'https://cde.ucr.cjis.gov/', store.year && `${store.year}`, cov('violent'), crimeNote + ` Rates are for calendar year ${store.year}, from agencies that reported all 12 months.`),
     src('fema', 'FEMA National Risk Index', 'https://hazards.fema.gov/nri/', S.fema?.ver, cov('risk'), 'County level national percentiles. Hazards FEMA marks "Not Applicable" are shown as 0.'),
     src('chr', 'County Health Rankings', 'https://www.countyhealthrankings.org/', S.chr?.year, cov('math'), 'County level. Several states have no comparable test scores.'),
     src('fred', 'Freddie Mac 30-year mortgage rate, via FRED', 'https://fred.stlouisfed.org/series/MORTGAGE30US', S.fred?.at(-1)?.date, 'United States, weekly'),

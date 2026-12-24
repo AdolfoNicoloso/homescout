@@ -1,220 +1,168 @@
-/** FBI Crime Data Explorer client. Polite by construction: 5 in flight, backoff, hard stop on a block. */
-import { sleep, pool, monthAdd } from './util.mjs'
-import { normCounty, indexAgencies, matchAgency } from './cities.mjs'
-const BASE = 'https://cde.ucr.cjis.gov/LATEST/'
-export const CONCURRENCY = 3
-// The API answers 403 for minutes after ~1,000 requests in a short window. Stay far below that, and give up on the second refusal.
-const GAP_MS = 650, PAUSE_MS = 10 * 60_000
-let next = 0, refusals = 0, pauseUntil = 0
-export class Blocked extends Error {}
-export const requests = { n: 0 }
-
-async function cde(path) {
-  for (let i = 0; i < 4; i++) {
-    for (;;) {
-      if (refusals >= 2) throw new Blocked('the FBI API refused requests twice, so fetching stopped')
-      const now = Date.now(), at = Math.max(next, pauseUntil)
-      if (at <= now) { next = now + GAP_MS; break }
-      await sleep(at - now)
-    }
-    requests.n++
-    const sent = Date.now()
-    let r
-    try { r = await fetch(BASE + path, { signal: AbortSignal.timeout(45_000) }) } catch { await sleep(2000 * 2 ** i); continue }
-    if (r.status === 429 || r.status === 403) {
-      await r.body?.cancel()
-      // requests already in flight when the pause began are the same refusal
-      if (sent >= pauseUntil && Date.now() >= pauseUntil) { refusals++; pauseUntil = Date.now() + Math.max(Number(r.headers.get('retry-after')) * 1000 || 0, PAUSE_MS) }
-      i--; continue
-    }
-    if (r.ok) { try { return await r.json() } catch { /* truncated body: retry */ } }
-    else { await r.body?.cancel(); if (r.status === 404 || r.status === 400) return null }
-    await sleep(2000 * 2 ** i)
-  }
-  throw new Error('failed ' + path)
-}
-
-export async function listAgencies(state) {
-  const j = await cde('agency/byStateAbbr/' + state)
-  if (!j) return []
-  const seen = new Map()
-  for (const a of Object.values(j).flat()) if (!seen.has(a.ori)) seen.set(a.ori, { ori: a.ori, name: a.agency_name, state, type: a.agency_type_name, counties: a.counties.split(/[,;]/).map(x => normCounty(x.trim())) })
-  return [...seen.values()]
-}
-
-const mmyyyy = ym => `${ym.slice(5, 7)}-${ym.slice(0, 4)}`
-function months(from, to) {
-  const out = []
-  for (let y = +from.slice(0, 4), m = +from.slice(5, 7); `${y}-${String(m).padStart(2, '0')}` <= to; m === 12 ? (y++, m = 1) : m++) out.push(`${String(m).padStart(2, '0')}-${y}`)
-  return out
-}
-const own = (o, skip) => Object.entries(o ?? {}).filter(([k]) => !/ Clearances$/.test(k) && !skip(k))
-
-/** Monthly counts for one agency or state: { from, v: [], p: [], pop: {year: n} }; null months were not reported. */
-export async function fetchSeries(kind, id, from, to) {
-  const M = months(from, to), out = { from, to, v: null, p: null, pop: {} }
-  for (const [key, off] of [['v', 'violent-crime'], ['p', 'property-crime']]) {
-    const j = await cde(`summarized/${kind}/${id}/${off}?from=${mmyyyy(from)}&to=${mmyyyy(to)}`)
-    const acts = Object.entries(j?.offenses?.actuals ?? {}).filter(([k]) => / Offenses$/.test(k))
-    if (!acts.length) break
-    const [label, a] = acts[0]
-    out[key] = M.map(m => a[m] ?? null)
-    // States: use the population of agencies that actually reported. Agencies: their own service population.
-    const src = kind === 'state' ? j.populations?.participated_population : j.populations?.population
-    for (const [m, n] of Object.entries(src?.[label.replace(/ Offenses$/, '')] ?? {})) if (n) out.pop[m.slice(3)] = Math.max(out.pop[m.slice(3)] ?? 0, n)
-    if (kind === 'state') { out.total ??= {}; for (const [m, n] of Object.entries(j.populations?.population?.[label.replace(/ Offenses$/, '')] ?? {})) if (n) out.total[m.slice(3)] = n }
-    if (out.v.every(x => x === null)) break // nothing reported in the window: skip the second request
-  }
-  return out
-}
-
-const sum = a => a.reduce((x, y) => x + y, 0)
-const median = a => { const s = [...a].sort((x, y) => x - y); return s.length ? s[s.length >> 1] : 0 }
-const LUMPS = new Set(['11', '5,11', '2,5,8,11'])
-
-/** Months that look unreported: the API writes some of them as 0, or as a stray handful, instead of null. */
-function reported(a) {
-  const typical = median(a.filter(x => x > 0))
-  return a.map(x => x !== null && !(typical >= 10 && x < typical * 0.15))
-}
-
 /**
- * Raw monthly counts -> { y0, pop, v, p (annual per 100k), now }. Any year or window that is not fully reported is null.
- * `cutoff` is the newest month considered: later months are still being filed and would read as a fall in crime.
+ * FBI crime rates from the annual "Crime in the United States" tables on the Crime Data Explorer downloads page:
+ *   Table 8 city agencies, Table 10 sheriffs and county police, Table 5 state rates.
+ * Tables 8 and 10 list only agencies that reported all 12 months. About six small files a run; a refusal is never retried.
  */
-export function summarise(raw, cutoff) {
-  const y0 = +raw.from.slice(0, 4), out = { y0, pop: null, v: [], p: [], now: null }
-  const pops = Object.keys(raw.pop).sort()
-  if (!raw.v || !raw.p || !pops.length) return out
-  out.pop = raw.pop[pops.at(-1)]
-  const okP = reported(raw.p), okV = reported(raw.v), years = []
-  for (let i = 0; i + 12 <= raw.p.length; i += 12) {
-    const p = raw.p.slice(i, i + 12), v = raw.v.slice(i, i + 12), y = { p: null, v: null, lump: false }
-    if (![...p, ...v].includes(null)) {
-      y.lump = LUMPS.has(p.map((x, k) => (x > 0 ? k : -1)).filter(k => k >= 0).join())
-      if (y.lump || okP.slice(i, i + 12).every(Boolean)) { y.p = sum(p); if (y.lump || okV.slice(i, i + 12).every(Boolean)) y.v = sum(v) }
-      if (y.p === 0) y.p = y.v = null // a year with no thefts at all is a year without reports
-    }
-    years.push(y)
+import { inflateRawSync } from 'node:zlib'
+import { norm, normCounty, indexAgencies, matchAgency, bareName } from './cities.mjs'
+
+const API = 'https://cde.ucr.cjis.gov/LATEST/s3/signedurl?key='
+async function once(url) {
+  for (let i = 0; ; i++) {
+    let r
+    try { r = await fetch(url, { signal: AbortSignal.timeout(90_000) }) } catch (e) { if (i) throw e; continue } // one retry for a dropped connection only
+    if (!r.ok) throw new Error(`the FBI download service answered HTTP ${r.status}`)
+    return r
   }
-  // Some agencies file a whole quarter, half or year in one month. Trust that only when the total agrees with their other years.
-  const totals = years.map(y => y.p).filter(x => x !== null), mid = median(totals)
-  for (const y of years) if (y.lump && (totals.length < 3 || y.p < mid * 0.4 || y.p > mid * 2.5)) y.p = y.v = null
-  years.forEach((y, i) => {
-    const n = raw.pop[String(y0 + i)]
-    out.p.push(n && y.p !== null ? Math.round(y.p / n * 1e5) : null)
-    out.v.push(n && y.v !== null ? Math.round(y.v / n * 1e5) : null)
-  })
-  // Newest 12 consecutive reported months, at most 20 months older than the cutoff.
-  const idx = (+cutoff.slice(0, 4) - y0) * 12 + +cutoff.slice(5, 7) - 1
-  for (let e = Math.min(idx, raw.p.length - 1); e >= Math.max(11, idx - 20); e--) {
-    const w = [e - 11, e + 1]
-    if (!okP.slice(...w).every(Boolean) || !okV.slice(...w).every(Boolean)) continue
-    const p = sum(raw.p.slice(...w)), v = sum(raw.v.slice(...w))
-    if (!p) continue
-    const yr = y0 + Math.floor(e / 12)
-    const pop = raw.pop[String(yr)] ?? raw.pop[String(yr - 1)]
-    if (pop) out.now = { end: `${yr}-${String((e % 12) + 1).padStart(2, '0')}`, v, p, pop }
-    break
-  }
-  // Lump filers have no usable rolling window; take their newest complete year if it is recent enough.
-  if (!out.now) for (let i = years.length - 1; i >= 0 && (i + 1) * 12 - 1 >= idx - 20; i--) {
-    const n = raw.pop[String(y0 + i)]
-    if (n && years[i].p !== null && years[i].v !== null) { out.now = { end: `${y0 + i}-12`, v: years[i].v, p: years[i].p, pop: n }; break }
+}
+async function download(key) {
+  const url = (await (await once(API + key)).json())[key]
+  if (!url) throw new Error('the FBI download service has no file ' + key)
+  return Buffer.from(await (await once(url)).arrayBuffer())
+}
+
+/** name -> Buffer for a zip held in memory */
+function unzip(buf) {
+  const out = {}, eocd = buf.lastIndexOf(Buffer.from([0x50, 0x4b, 5, 6]))
+  let p = buf.readUInt32LE(eocd + 16)
+  for (let n = buf.readUInt16LE(eocd + 10); n--;) {
+    const method = buf.readUInt16LE(p + 10), size = buf.readUInt32LE(p + 20), nl = buf.readUInt16LE(p + 28), at = buf.readUInt32LE(p + 42)
+    const name = buf.toString('utf8', p + 46, p + 46 + nl)
+    p += 46 + nl + buf.readUInt16LE(p + 30) + buf.readUInt16LE(p + 32)
+    Object.defineProperty(out, name, { enumerable: true, get() { const s = at + 30 + buf.readUInt16LE(at + 26) + buf.readUInt16LE(at + 28), raw = buf.subarray(s, s + size); return method === 8 ? inflateRawSync(raw) : raw } })
   }
   return out
 }
+const unxml = s => s.replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&quot;/g, '"').replace(/&apos;/g, "'").replace(/&#(\d+);/g, (_, n) => String.fromCharCode(n)).replace(/&amp;/g, '&')
+/** First sheet as an array of {A: text, B: text, ...} */
+function sheet(xlsx) {
+  const f = unzip(xlsx), S = [...f['xl/sharedStrings.xml'].toString('utf8').matchAll(/<si>([\s\S]*?)<\/si>/g)].map(m => unxml([...m[1].matchAll(/<t[^>]*>([\s\S]*?)<\/t>/g)].map(t => t[1]).join('')))
+  return [...f['xl/worksheets/sheet1.xml'].toString('utf8').matchAll(/<row [^>]*(?<!\/)>([\s\S]*?)<\/row>/g)].map(r => {
+    const o = {}
+    for (const c of r[1].matchAll(/<c r="([A-Z]+)\d+"([^>]*)(?<!\/)>([\s\S]*?)<\/c>/g)) { const v = /<v>([\s\S]*?)<\/v>/.exec(c[3]); if (v) o[c[1]] = / t="s"/.test(c[2]) ? S[+v[1]] : unxml(v[1]) }
+    return o
+  })
+}
+const STATE = Object.fromEntries('Alabama AL|Alaska AK|Arizona AZ|Arkansas AR|California CA|Colorado CO|Connecticut CT|Delaware DE|District of Columbia DC|Florida FL|Georgia GA|Hawaii HI|Idaho ID|Illinois IL|Indiana IN|Iowa IA|Kansas KS|Kentucky KY|Louisiana LA|Maine ME|Maryland MD|Massachusetts MA|Michigan MI|Minnesota MN|Mississippi MS|Missouri MO|Montana MT|Nebraska NE|Nevada NV|New Hampshire NH|New Jersey NJ|New Mexico NM|New York NY|North Carolina NC|North Dakota ND|Ohio OH|Oklahoma OK|Oregon OR|Pennsylvania PA|Rhode Island RI|South Carolina SC|South Dakota SD|Tennessee TN|Texas TX|Utah UT|Vermont VT|Virginia VA|Washington WA|West Virginia WV|Wisconsin WI|Wyoming WY'.split('|').map(s => [s.slice(0, -3).toLowerCase(), s.slice(-2)]))
+const stateOf = s => STATE[String(s ?? '').replace(/[\d,\s]+$/, '').trim().toLowerCase()]
+const int = s => (/^\d+$/.test(s ?? '') ? +s : null)
+const clean = s => String(s).replace(/\s*\d[\d,\s]*$/, '').replace(/\s+/g, ' ').trim() // footnote marks
 
-/** State rate from the newest full calendar year: offences over the population of agencies that reported (>= 75% of residents). */
-export function summariseState(raw) {
-  for (let y = +raw.to.slice(0, 4) - 1; y >= +raw.from.slice(0, 4); y--) {
-    const i = (y - +raw.from.slice(0, 4)) * 12, v = raw.v?.slice(i, i + 12), p = raw.p?.slice(i, i + 12), n = raw.pop[y], t = raw.total?.[y]
-    if (!v || !p || v.length < 12 || [...v, ...p].includes(null) || !n || !(n / t >= 0.75)) continue
-    return { year: y, v: Math.round(sum(v) / n * 1e5), p: Math.round(sum(p) / n * 1e5), coverage: Number((n / t).toFixed(2)) }
+/** Locate columns by header text, since the layout differs slightly between years. State names appear once per block in some years. */
+function table(rows, nameHead) {
+  const hi = rows.findIndex(r => Object.values(r).some(x => /^violent\s*crime/i.test(x)))
+  if (hi < 0) throw new Error('unexpected FBI table layout')
+  const col = re => Object.entries(rows[hi]).find(([, t]) => re.test(t.replace(/\s+/g, ' ')))?.[0]
+  const C = { s: col(/^state/i), n: col(nameHead), pop: col(/^population/i), v: col(/^violent crime/i), p: col(/^property crime/i) }
+  if (!C.s || !C.n || !C.v || !C.p) throw new Error('FBI table columns not found')
+  const out = []; let st
+  for (const r of rows.slice(hi + 1)) {
+    if (r[C.s] && stateOf(r[C.s])) st = stateOf(r[C.s])
+    const v = int(r[C.v]), p = int(r[C.p])
+    if (st && r[C.n] && (v !== null || p !== null)) out.push({ state: st, name: clean(r[C.n]), pop: C.pop ? int(r[C.pop]) : null, v, p })
   }
-  return null
+  return out
+}
+const yearOf = rows => +(/(20\d\d)\s*$/.exec(rows.slice(0, 4).map(r => r.A ?? '').find(x => /20\d\d\s*$/.test(x)) ?? '')?.[1] ?? 0)
+const cityKey = r => `${norm(r.name)}|${r.state}`
+
+/** Bring the store up to date. Archives are only downloaded for years it does not hold. */
+export async function updateCrime(store, { today, log }) {
+  const t8 = sheet(await download('_all/Table8.xlsx')), year = yearOf(t8)
+  if (!(year >= 2025)) throw new Error('could not read the year of FBI Table 8')
+  const shift = y => { while (store.years.at(-1) < y) { store.years.push(store.years.at(-1) + 1); for (const a of Object.values(store.cities)) { a.v.push(null); a.p.push(null) } } while (store.years.length > 10) { store.years.shift(); for (const a of Object.values(store.cities)) { a.v.shift(); a.p.shift() } } }
+  store.years = store.years?.length ? store.years : [year]; store.cities ??= {}; store.loaded ??= []
+  shift(year)
+  const put = (rows, y) => {
+    const i = store.years.indexOf(y), list = table(rows, /^city/i)
+    if (list.length < 3000) throw new Error(`FBI Table 8 for ${y} has only ${list.length} cities`)
+    for (const r of list) {
+      if (!r.pop) continue
+      const c = (store.cities[cityKey(r)] ??= { n: r.name, pop: null, v: store.years.map(() => null), p: store.years.map(() => null) })
+      if (y === year || c.p.at(-1) === null) c.pop = r.pop // archives run oldest first, so a city that stopped reporting keeps its newest population
+      const real = r.p > 0 && r.p < r.pop / 2 // a year without one theft, or with one per two residents, is not a usable rate
+      if (real) { c.p[i] = Math.round(r.p / r.pop * 1e5); c.v[i] = r.v === null ? null : Math.round(r.v / r.pop * 1e5) }
+    }
+    log(`  crime ${y}: ${list.length} city agencies`)
+  }
+  put(t8, year)
+  for (const y of store.years.filter(y => y >= 2020 && y < year && !store.loaded.includes(y))) {
+    const f = unzip(await download(`cius/${y}/offenses-known-to-le-${y}.zip`)), k = Object.keys(f).find(n => /Table_8_.*_by_State_by_City_\d{4}\.xlsx$/.test(n))
+    put(sheet(f[k]), y); store.loaded.push(y)
+  }
+  store.sheriffs = {}
+  for (const r of table(sheet(await download('_all/Table10.xlsx')), /^county/i)) {
+    const police = / police department$/i.test(r.name), k = `${normCounty(r.name.replace(/ (county )?police department$/i, ''))}|${r.state}`
+    const e = (store.sheriffs[k] ??= { v: 0, p: 0, police: false }); e.v += r.v ?? 0; e.p += r.p ?? 0; e.police ||= police
+  }
+  const est = unzip(await download(`cius/${year}/cius-estimations-${year}.zip`)), k5 = Object.keys(est).find(n => /Table_5_/.test(n))
+  const states = {}; let st, total = false
+  for (const r of sheet(est[k5])) {
+    if (stateOf(r.A)) { st = stateOf(r.A); total = false }
+    if (/^(state )?total/i.test(r.B ?? '')) total = true
+    if (total && st && /^rate per 100,000/i.test(r.C ?? '') && !states[st]) states[st] = { v: Math.round(+r.E), p: Math.round(+r.J) }
+  }
+  if (Object.keys(states).length < 50) throw new Error('FBI Table 5 has too few states')
+  Object.assign(store, { states, year, at: today })
+  if (!store.loaded.includes(year)) store.loaded = store.loaded.filter(y => y < year)
 }
 
+// Rural policing there is done by state police, whose figures are not in Table 10, so a sheriff's row would not complete the county.
+const STATE_POLICED = new Set(['AK', 'CT', 'DE', 'KY', 'MA', 'ME', 'NH', 'NJ', 'NY', 'PA', 'RI', 'VT', 'WV'])
+// A combined county figure under a quarter of its state's rate means someone else is taking the reports, not that the county is that safe.
+const FLOOR = 0.25
+
 /**
- * Attach rates to ZIPs. City police rate if a city matches; county rate = every city and county agency in the county
- * added together, only when the reporting agencies serve 85-115% of the county's residents (a sheriff alone never counts); else state.
+ * City rate if the ZIP's city has its own agency; else the county's agencies added together, when they account for at least 90% of residents
+ * (a sheriff alone never counts); else the state rate.
  */
 export function assignCrime(rows, store, countyPop) {
-  const list = Object.entries(store.agencies).map(([ori, a]) => ({ ori, ...a })), cIdx = indexAgencies(list)
-  const cities = new Map()
+  const last = store.years.length - 1, rate = (n, pop) => Math.round(n / pop * 1e5)
+  const list = Object.entries(store.cities).map(([k, c]) => ({ ...c, key: k, name: c.a ?? `${c.n} Police Department`, state: k.slice(-2), type: 'City', counties: c.c ?? ['notspecified'] }))
+  const idx = indexAgencies(list), cities = new Map(), nameCounty = new Map()
   for (const z of rows) {
     const k = `${z.city}|${z.state}`, e = cities.get(k) ?? cities.set(k, { pop: 0, counties: new Set() }).get(k)
     e.pop += z.pop ?? 0
     for (const c of [z.county, z.zCounty]) if (c) e.counties.add(normCounty(c))
+    if (z.county) { const m = nameCounty.get(`${norm(z.city)}|${z.state}`) ?? nameCounty.set(`${norm(z.city)}|${z.state}`, {}).get(`${norm(z.city)}|${z.state}`), c = normCounty(z.county); m[c] = (m[c] ?? 0) + (z.pop ?? 0) }
   }
-  const county = new Map()
-  for (const a of list) if (a.now && a.type !== 'Other') for (const c of a.counties) {
-    const k = `${c}|${a.state}`, e = county.get(k) ?? county.set(k, { v: 0, p: 0, pop: 0 }).get(k)
-    e.v += a.now.v; e.p += a.now.p; e.pop += a.now.pop
+  // County totals. A city is counted once, in the county holding most of its ZIP population.
+  const totals = new Map(), fipsOf = new Map(rows.filter(z => z.county && z.fips).map(z => [`${normCounty(z.county)}|${z.state}`, z.fips]))
+  const at = k => totals.get(k) ?? totals.set(k, { v: 0, p: 0, pop: 0, missing: 0 }).get(k)
+  const homeCounty = (name, state, counties) => { const m = nameCounty.get(`${norm(name)}|${state}`) ?? {}; return [...counties].sort((a, b) => (m[b] ?? 0) - (m[a] ?? 0))[0] }
+  for (const a of list) {
+    const c = a.pop && homeCounty(bareName(a.name), a.state, a.c ?? Object.keys(nameCounty.get(`${bareName(a.name)}|${a.state}`) ?? {}))
+    if (!c) continue
+    const e = at(`${c}|${a.state}`)
+    if (a.p[last] === null || a.v[last] === null) e.missing += a.pop
+    else { e.v += a.v[last] * a.pop / 1e5; e.p += a.p[last] * a.pop / 1e5; e.pop += a.pop }
   }
-  const trends = {}, city = new Map(), rate = (n, pop) => Math.round(n / pop * 1e5)
+  // City agencies absent from Table 8: assume they serve everyone in the ZIPs bearing their name (an upper bound).
+  for (const [name, counties] of store.absent ?? []) { const st = name.slice(-2), n = name.slice(0, -3), c = homeCounty(n, st, counties); at(`${c}|${st}`).missing += nameCounty.get(name)?.[c] ?? 0 }
+  const countyRate = new Map()
+  for (const [k, e] of totals) {
+    const pop = countyPop[fipsOf.get(k)], st = k.slice(-2), s = store.sheriffs[k]
+    if (!pop || e.pop > pop * 1.15) continue
+    if (e.pop >= pop * 0.9) countyRate.set(k, { violent: rate(e.v + (s?.v ?? 0), Math.max(pop, e.pop)), property: rate(e.p + (s?.p ?? 0), Math.max(pop, e.pop)) })
+    else if (s && !STATE_POLICED.has(st) && !(store.countyPolice?.includes(k) && !s.police) && e.missing <= pop * 0.1 && s.p > 0) countyRate.set(k, { violent: rate(e.v + s.v, pop - e.missing), property: rate(e.p + s.p, pop - e.missing) })
+  }
+  for (const [k, s] of Object.entries(store.sheriffs)) if (!totals.has(k) && fipsOf.has(k) && !STATE_POLICED.has(k.slice(-2)) && s.p > 0) { const pop = countyPop[fipsOf.get(k)]; if (pop) countyRate.set(k, { violent: rate(s.v, pop), property: rate(s.p, pop) }) } // counties with no city police at all
+  for (const [k, r] of countyRate) if (r.property < (store.states[k.slice(-2)]?.p ?? 0) * FLOOR) countyRate.delete(k)
+  const trends = {}, city = new Map(), n = { city: 0, county: 0, state: 0, none: 0 }
   for (const [k, e] of cities) {
-    const [c, s] = k.split('|'), a = matchAgency(c, s, e.counties, cIdx, list)
+    const a = matchAgency(...k.split('|'), e.counties, idx, list)
     if (!a) continue
-    city.set(k, { a, share: e.pop ? (a.now?.pop ?? 0) / e.pop : 1 })
-    if (a.p.filter(x => x !== null).length >= 3) trends[k] = { agency: a.name, ori: a.ori, pop: a.pop, years: a.p.map((_, i) => a.y0 + i), violent: a.v, property: a.p }
+    const ok = a.pop >= 1000 && a.v[last] !== null && a.p[last] !== null
+    city.set(k, { rate: ok ? { violent: a.v[last], property: a.p[last] } : null, share: e.pop ? (a.pop ?? 0) / e.pop : 1 })
+    if (!(a.pop < 1000) && a.p.filter(x => x !== null).length >= 3) // enclaves with a few hundred residents give meaningless rates
+       trends[k] = { agency: a.name, ori: a.o ?? '', pop: a.pop, years: store.years, violent: a.v, property: a.p }
   }
-  const n = { city: 0, county: 0, state: 0, none: 0 }
-  const out = new Map(rows.map(z => {
-    const m = city.get(`${z.city}|${z.state}`), now = m?.a.now?.pop >= 1000 ? m.a.now : null
-    const C = county.get(`${normCounty(z.county ?? '')}|${z.state}`), res = countyPop[z.fips]
-    const cOk = C && res && C.pop / res >= 0.85 && C.pop / res <= 1.15 ? C : null
-    // A small town's police rate should not stand for sprawling unincorporated ZIPs that merely share its postal name.
-    const pick = now && (m.share >= 0.5 || !cOk) ? ['city', now] : cOk ? ['county', cOk] : null
-    const st = store.states[z.state]?.rate
-    const r = pick ? { violent: rate(pick[1].v, pick[1].pop), property: rate(pick[1].p, pick[1].pop), crimeLevel: pick[0] }
-      : st ? { violent: st.v, property: st.p, crimeLevel: 'state' } : { violent: null, property: null, crimeLevel: null }
-    n[r.crimeLevel ?? 'none']++
-    return [z.zip, r]
+  const zips = new Map(rows.map(z => {
+    const m = city.get(`${z.city}|${z.state}`), c = countyRate.get(`${normCounty(z.county ?? '')}|${z.state}`), s = store.states[z.state]
+    // A small town's rate should not stand for sprawling unincorporated ZIPs that merely share its postal name.
+    const [level, r] = m?.rate && (m.share >= 0.5 || !c) ? ['city', m.rate] : c ? ['county', c] : s ? ['state', { violent: s.v, property: s.p }] : [null, { violent: null, property: null }]
+    n[level ?? 'none']++
+    return [z.zip, { ...r, crimeLevel: level }]
   }))
-  return { zips: out, trends, n }
-}
-
-/** Which agencies to ask for first: residents newly covered per agency fetched. */
-export function plan(rows, agencies) {
-  const idx = indexAgencies(agencies), cities = new Map(), need = new Map(), by = new Map(), units = []
-  for (const z of rows) {
-    const k = `${z.city}|${z.state}`, e = cities.get(k) ?? cities.set(k, { pop: 0, counties: new Set(), z: [] }).get(k)
-    e.pop += z.pop ?? 0; e.z.push(z)
-    for (const c of [z.county, z.zCounty]) if (c) e.counties.add(normCounty(c))
-  }
-  for (const [k, e] of cities) {
-    const a = matchAgency(...k.split('|'), e.counties, idx, agencies)
-    if (a) units.push({ eff: e.pop * 1.5, list: [a] })
-    else for (const z of e.z) { const c = `${normCounty(z.county ?? '')}|${z.state}`; need.set(c, (need.get(c) ?? 0) + (z.pop ?? 0)) }
-  }
-  for (const a of agencies) if (a.type === 'City' || a.type === 'County' || (a.state === 'PA' && a.type === 'State Police')) for (const c of a.counties) { const k = `${c}|${a.state}`; (by.get(k) ?? by.set(k, []).get(k)).push(a) }
-  for (const [c, n] of need) { const list = by.get(c); if (list) units.push({ eff: n / list.length, list }) }
-  units.sort((a, b) => b.eff - a.eff)
-  return [...new Map(units.flatMap(u => u.list).map(a => [a.ori, a])).values()]
-}
-
-/** Spend up to `budget` agency fetches on missing agencies first, then the stalest. Saves as it goes. */
-export async function updateCrime(store, rows, { budget, now, save, log }) {
-  const last = monthAdd(now.toISOString().slice(0, 7), -1), cutoff = monthAdd(last, -3), today = now.toISOString().slice(0, 10)
-  const age = d => (d ? (now - new Date(d)) / 864e5 : Infinity)
-  const states = [...new Set(rows.map(z => z.state))].sort(), agencies = []
-  let done = 0
-  const guard = async (items, fn) => { let stop = null; await pool(items, CONCURRENCY, async x => { if (stop) return; try { await fn(x) } catch (e) { if (e instanceof Blocked) stop = e; else log('  crime:', e.message) } }); if (stop) throw stop }
-  try {
-    await guard(states, async s => { agencies.push(...await listAgencies(s)) })
-    await guard(states.filter(s => age(store.states[s]?.at) > 60), async s => {
-      const raw = await fetchSeries('state', s, `${now.getFullYear() - 2}-01`, last), rate = summariseState(raw)
-      if (rate) store.states[s] = { rate, at: today }
-    })
-    const order = plan(rows, agencies), todo = [...order.filter(a => !store.agencies[a.ori]), ...order.filter(a => age(store.agencies[a.ori]?.at) > 25).sort((a, b) => age(store.agencies[b.ori].at) - age(store.agencies[a.ori].at))].slice(0, budget)
-    await guard(todo, async ({ ori, ...a }) => {
-      const s = summarise(await fetchSeries('agency', ori, `${now.getFullYear() - 10}-01`, last), cutoff)
-      const old = store.agencies[ori]
-      // an empty answer must not erase a good earlier one, but a stale window does expire
-      store.agencies[ori] = !s.now && !s.p.some(x => x !== null) && old ? { ...old, now: old.now && old.now.end >= monthAdd(cutoff, -20) ? old.now : null, at: today } : { ...a, ...s, at: today }
-      if (++done % 100 === 0) { save(); log(`  crime ${done}/${todo.length}`) }
-    })
-    return { done, missing: order.filter(a => !store.agencies[a.ori]).length }
-  } finally { save() }
+  return { zips, trends, n, counties: countyRate.size }
 }

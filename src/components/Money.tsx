@@ -23,7 +23,7 @@ export function MoneyInputs({ live, rateDate, zip, usTax, simple }: P & { simple
       <div className="mt-3 grid grid-cols-2 gap-4">
         <NumField label="HOA" prefix="$" suffix="/mo" step={25} value={m.hoa} onChange={v => set({ hoa: v ?? 0 })} />
         <NumField label="Insurance" suffix="% / yr" step={0.1} max={10} value={m.insuranceRate} onChange={v => set({ insuranceRate: v ?? 0 })} hint="Of price. Our assumption, get a quote." />
-        <NumField label="Property tax" suffix="% / yr" step={0.1} max={10} value={m.taxRate} placeholder={zip?.taxRate != null ? zip.taxRate.toFixed(2) : 'Local'} onChange={v => set({ taxRate: v })} hint={zip ? `Census rate for ${zip.zip}: ${pct(zip.taxRate, 2)}` : 'Blank uses each ZIP’s Census rate.'} />
+        <NumField label="Property tax" suffix="% / yr" step={0.1} max={10} value={m.taxRate} placeholder={zip?.taxRate != null ? zip.taxRate.toFixed(2) : 'Local'} onChange={v => set({ taxRate: v })} hint={zip ? `Census rate for ${zip.zip}: ${pct(zip.taxRate, 2)}. New owners can owe more.` : 'Blank uses each ZIP’s Census rate. New owners can owe more after a reassessment.'} />
         <NumField label="Mortgage rate" suffix="%" step={0.125} max={25} value={m.rate} placeholder={live?.toFixed(2)} onChange={v => set({ rate: v })} hint={live ? `Blank uses the live ${live.toFixed(2)}% average${rateDate ? ` (${rateDate})` : ''}.` : 'Live rate unavailable.'} />
         <NumField label="Price limit" prefix="$" step={10000} value={m.maxPrice} placeholder="None" onChange={v => set({ maxPrice: v || null })} />
         <NumField label="Household income" prefix="$" suffix="/yr" step={5000} value={m.income} placeholder="Optional" onChange={v => set({ income: v || null })} />

@@ -3,7 +3,7 @@ const ACS = 'https://www2.census.gov/programs-surveys/acs/summary_file/2024/tabl
 const GEO = 'https://www2.census.gov/geo/docs/maps-data/data/'
 export const ACS_URL = 'https://www.census.gov/programs-surveys/acs/data/summary-file.html'
 
-const T = { b19013: [1], b01003: [1], b01002: [1], b15003: [1, 22, 23, 24, 25], b25003: [1, 2], b25002: [1, 3], b17001: [1, 2], b23025: [3, 5], b25064: [1], b25103: [1], b25077: [1], b25035: [1], b11005: [1, 2], b08013: [1], b08303: [1] }
+const T = { b19013: [1], b01003: [1], b01002: [1], b15003: [1, 22, 23, 24, 25], b25003: [1, 2], b25002: [1, 3], b17001: [1, 2], b23025: [3, 5], b25064: [1], b25103: [1], b25077: [1], b25090: [1], b25082: [1], b25035: [1], b11005: [1, 2], b08013: [1], b08303: [1] }
 
 /** {zcta fields, county population and housing units} */
 export const acs = () => cached('acs', 25, async () => {
@@ -12,7 +12,7 @@ export const acs = () => cached('acs', 25, async () => {
     let idx, n = 0
     for await (const l of lines(ACS + t + '.dat')) {
       if (!idx) { const h = l.replace(/^\uFEFF/, '').split('|'); idx = T[t].map(k => { const i = h.indexOf(`${t.toUpperCase()}_E${String(k).padStart(3, '0')}`); if (i < 0) throw new Error('ACS column missing in ' + t); return i }); continue }
-      const isZ = l.startsWith('860Z200US'), isC = l.startsWith('0500000US') && (t === 'b01003' || t === 'b25002')
+      const isZ = l.startsWith('860Z200US'), isC = l.startsWith('0500000US') && ['b01003', 'b25002', 'b25090', 'b25082'].includes(t)
       if (!isZ && !isC) continue
       const p = l.split('|'), id = p[0].split('US')[1]
       const v = idx.map(i => { const x = num(p[i]); return x === null || x < 0 ? null : x }) // negative = Census "not available" codes
@@ -21,18 +21,22 @@ export const acs = () => cached('acs', 25, async () => {
     }
     if (n < 30000) throw new Error(`ACS ${t}: only ${n} ZCTA rows`)
   })
+  const aggRate = (t, v) => (t > 0 && v > 0 ? round(t / v * 100, 2) : null)
+  for (const c of Object.values(county)) c.taxRate = aggRate(c.b25090, c.b25082)
   const zips = {}, share = (a, b, d = 0) => (a === null || !(b > 0) ? null : round(a / b * 100, d)) // whole percents: sampling error is far wider than a decimal
   for (const [z, r] of Object.entries(raw)) {
     const g = (t, i = 0) => r[t]?.[i] ?? null
     const ed = r.b15003, tax = g('b25103'), val = g('b25077')
-    // Top/bottom-coded medians ("$10,000 or more") would give a false rate, so those ZIPs stay unknown.
+    // Top/bottom-coded medians ("$10,000 or more") would give a false rate. Those ZIPs use aggregate taxes / aggregate value
+    // (no cap) instead, and build-data.mjs falls back to the county's aggregate rate when the ZIP has neither.
     const exact = tax !== null && val !== null && tax >= 200 && tax <= 10000 && val >= 10000 && val <= 2000000
+    const agg = aggRate(g('b25090'), g('b25082'))
     zips[z] = {
       pop: g('b01003'), income: g('b19013') === null ? null : Math.min(250000, Math.max(2500, g('b19013'))), medAge: round(g('b01002'), 1),
       bachelors: ed && ed.every(x => x !== null) ? share(ed[1] + ed[2] + ed[3] + ed[4], ed[0]) : null,
       ownerOcc: share(g('b25003', 1), g('b25003')), vacancy: share(g('b25002', 1), g('b25002')), poverty: share(g('b17001', 1), g('b17001')),
       unemp: share(g('b23025', 1), g('b23025'), 1), medRent: g('b25064') === null ? null : Math.min(3500, Math.max(100, g('b25064'))),
-      taxRate: exact ? round(tax / val * 100, 2) : null, yearBuilt: g('b25035') === null ? null : Math.max(1939, g('b25035')) || null,
+      taxRate: exact ? round(tax / val * 100, 2) : agg, taxFrom: exact ? 'median' : agg === null ? null : 'aggregate', yearBuilt: g('b25035') === null ? null : Math.max(1939, g('b25035')) || null,
       commute: g('b08013') !== null && g('b08303') > 0 ? round(g('b08013') / g('b08303')) : null, kids: share(g('b11005', 1), g('b11005')),
     }
   }

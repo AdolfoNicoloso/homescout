@@ -15,14 +15,17 @@ const ALIAS = {
   'Jacksonville|FL': "Jacksonville Sheriff's Office", 'Indianapolis|IN': 'Indianapolis Police Department',
   'Lexington|KY': 'Lexington Police Department', 'Athens|GA': 'Athens-Clarke County Police Department',
   'Augusta|GA': "Augusta-Richmond County Sheriff's Office", 'Macon|GA': "Bibb County Sheriff's Office",
-  'Honolulu|HI': 'Honolulu Police Department', 'Boise|ID': 'Boise Police Department',
+  'Honolulu|HI': 'Honolulu Police Department', 'Boise|ID': 'Boise Police Department', 'Camden|NJ': 'Camden County Police Department',
 }
+
+/** 'Robinson Township Police Department, Allegheny County' -> 'robinson township' */
+export const bareName = name => norm(name.replace(/, [^,]* County$/, '')).replace(SUFFIX, '')
 
 export function indexAgencies(agencies) {
   const by = new Map()
   for (const a of agencies) {
     if (a.type !== 'City') continue
-    const full = norm(a.name.replace(/, [^,]* County$/, '')).replace(SUFFIX, '')
+    const full = bareName(a.name)
     const bare = full.replace(TOWNISH, '')
     for (const [k, exact] of new Map([[bare, false], [full, true]])) {
       const key = `${k}|${a.state}`

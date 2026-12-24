@@ -88,7 +88,7 @@ for (const f of readdirSync(join(DATA, 'hoods'))) {
 }
 if (hoods < 15000) bad('too few neighborhoods')
 for (const [k, c] of Object.entries(crime)) {
-  if (!/\|[A-Z]{2}$/.test(k) || !c.ori || c.years.length !== c.violent.length || c.years.length !== c.property.length) bad('bad crime entry ' + k)
+  if (!/\|[A-Z]{2}$/.test(k) || typeof c.ori !== 'string' || !c.agency || c.years.length !== c.violent.length || c.years.length !== c.property.length) bad('bad crime entry ' + k)
   for (const x of c.property) if (x !== null && !(x > 0 && x < 100000)) bad(`crime ${k} property ${x}`)
 }
 if (!meta.mortgage30.length || !meta.mortgage30.every(m => m.rate > 1 && m.rate < 20)) bad('mortgage series')
@@ -99,6 +99,7 @@ const zs = size('zips.json'), cs = size('crime.json'); size('meta.json')
 const mb = n => (n / 1e6).toFixed(2) + ' MB'
 console.log(`zips.json ${mb(zs)}, crime.json ${mb(cs)} (${Object.keys(crime).length} cities), ${hoods} neighborhoods, public/data ${mb(bytes)}`)
 console.log('crime levels', Object.fromEntries(['city', 'county', 'state', null].map(l => [l ?? 'none', Z.filter(z => z.crimeLevel === l).length])))
+if (Z.filter(z => z.crimeLevel === 'state').length > Z.length * 0.45) bad('too many ZIPs fall back to state crime rates')
 if (zs > 8e6) bad('zips.json is over 8 MB'); if (bytes > 60e6) bad('public/data is over 60 MB')
 if (errors.length) { console.error('\nFAILED\n - ' + errors.join('\n - ')); process.exit(1) }
 console.log('\nOK: all checks passed')
