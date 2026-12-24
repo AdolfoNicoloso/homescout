@@ -17,7 +17,7 @@ Market data is prebuilt into `public/data` and refreshed on the 20th of each mon
 
 | Source | Used for |
 |---|---|
-| Zillow Research | Home values, rents, forecasts, neighborhoods |
+| [Zillow Research](https://www.zillow.com/research/data/) | Home values, rents, forecasts, neighborhoods. Data provided by Zillow Group |
 | Redfin Data Center | Sale prices, days on market, inventory. Non-commercial use, data provided by [Redfin](https://www.redfin.com/news/data-center/) |
 | US Census ACS, building permits, TIGERweb | Income, taxes, tenure, commute, boundaries |
 | FBI Crime Data Explorer | Violent and property crime |

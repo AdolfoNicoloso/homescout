@@ -207,7 +207,7 @@ export interface AreaPhoto { url: string; credit: string; page: string; extract:
 interface WikiImage { url?: string; thumburl?: string; width?: number; height?: number; extmetadata?: Record<string, { value?: string }> }
 interface WikiPage { title: string; missing?: boolean; pageimage?: string; extract?: string; fullurl?: string; pageprops?: Record<string, string>; imageinfo?: WikiImage[] }
 const NOT_A_PHOTO = /\b(maps?|locator|location|seal|flags?|logo|coat|arms|emblem|insignia|icon|census|highlight(ed|ing)?|incorporated|unincorporated|montage of maps|diagram|chart|signature|wordmark|symbol)\b/i
-const isPhotoFile = (f: string) => /\.(jpe?g|png|webp)$/i.test(f) && !NOT_A_PHOTO.test(f.replace(/[_\-.,()]/g, ' '))
+const isPhotoFile = (f: string) => /\.(jpe?g|webp)$/i.test(f) && !NOT_A_PHOTO.test(f.replace(/[_\-.,()]/g, ' '))
 const plain = (html: string) => html.replace(/<[^>]*>/g, '').replace(/&amp;/g, '&').replace(/&quot;/g, '"').replace(/&#0?39;/g, "'").replace(/\s+/g, ' ').trim()
 
 const wikiSlot = limiter(2)
@@ -230,7 +230,7 @@ function toPhoto(img: WikiImage | undefined, page: WikiPage): AreaPhoto | null {
 
 /** A photo of the city from its Wikipedia article. Maps, seals and flags are skipped; null when nothing suitable exists. */
 export async function getAreaPhoto(city: string, state: string, { signal }: Opts = {}): Promise<AreaPhoto | null> {
-  return orNull(cached(`photo:${city}|${state}`.toLowerCase(), 7 * DAY, async () => {
+  return orNull(cached(`photo2:${city}|${state}`.toLowerCase(), 7 * DAY, async () => {
     const [page] = await wiki({
       titles: `${city}, ${stateName(state)}`, prop: 'pageimages|extracts|info|pageprops', piprop: 'name', inprop: 'url',
       exintro: '1', explaintext: '1', exsentences: '3', ppprop: 'disambiguation',
