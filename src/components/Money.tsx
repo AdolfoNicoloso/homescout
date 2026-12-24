@@ -1,7 +1,7 @@
 import { Plus, Trash2 } from 'lucide-react'
 import type { Zip } from '../lib/types'
 import { useStore } from '../lib/store'
-import { downFor, maxPrice, payment, resolveRate, sensitivity } from '../lib/finance'
+import { maxPrice, payment, resolveRate, sensitivity } from '../lib/finance'
 import { StackBar } from '../charts'
 import { Btn, Chip, NumField, Slider } from './ui'
 import { pct, usd, usdK } from '../lib/format'
@@ -56,10 +56,10 @@ export function Ticket({ price, live, rateDate, zip, hoa, onEdit, usTax }: P & {
     <div className="mt-5"><PayBar price={price} live={live} zip={zip} hoa={hoa} usTax={usTax} /></div>
     <dl className="mt-5 space-y-2.5 border-t border-line pt-4 text-sm">{[['Down payment', `${usd(p.down)} (${pct(price ? p.down / price * 100 : 0, 0)})`], ['Loan', usd(p.loan)], ['Rate', `${pct(resolveRate(m, live), 2)}${m.rate == null && rateDate ? ' live average' : ''}`], ['Cash to close, est.', usd(p.cashToClose)], ['Your ceiling here', usd(Math.floor(cap / 1000) * 1000)]].map(([k, v]) => <div key={k} className="flex justify-between gap-3"><dt className="text-ink2">{k}</dt><dd className="num font-medium">{v}</dd></div>)}</dl>
     {p.taxAssumed && <p className="mt-3 text-[13px] text-warn">No Census tax rate here, so 1% is assumed.</p>}
+    {p.rateAssumed && <p className="mt-3 text-[13px] text-warn">The live mortgage rate is unavailable, so 6.5% is assumed. Enter your own to be exact.</p>}
     <Btn className="mt-5 w-full" onClick={onEdit}>Change my numbers</Btn></div>
 }
 export function RateSensitivity({ live, zip }: P) {
   const m = useStore(s => s.brief.money), base = resolveRate(m, live)
   return <div className="grid grid-cols-5 gap-2 text-center">{sensitivity(m, zip ?? { taxRate: null }, live).map((x: { offset: number; maxPrice: number }) => <div key={x.offset} className={`rounded-xl py-3 ${x.offset === 0 ? 'bg-raised' : ''}`}><div className="num text-[13px] text-ink3">{(base + x.offset).toFixed(2)}%</div><div className="mt-1 text-sm font-semibold">{usdK(x.maxPrice)}</div></div>)}</div>
 }
-export const down = downFor
