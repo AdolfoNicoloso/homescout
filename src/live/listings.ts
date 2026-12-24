@@ -119,6 +119,11 @@ export async function searchRentcast(key: string, q: ListingQuery, limit = 50, {
   return rentcast(key, 'listings/sale', p, [], b => arr(b).flatMap(x => fromRentcast(x) ?? []).filter(l => fits(l, q)), signal)
 }
 
+/** The active listing at one address. One billable call; repeats within 24h are free. */
+export async function rentcastByAddress(key: string, address: string, { signal }: { signal?: AbortSignal } = {}): Promise<LiveResult<Listing | null>> {
+  return rentcast<Listing | null>(key, 'listings/sale', new URLSearchParams({ address, limit: '1' }), null, b => fromRentcast(arr(b)[0]), signal)
+}
+
 export interface Comparable { address: string; price: number | null; beds: number | null; baths: number | null; sqft: number | null; miles: number | null; daysOld: number | null; lat: number | null; lng: number | null }
 export interface Estimate { value: number; low: number | null; high: number | null; comparables: Comparable[] }
 
@@ -319,7 +324,7 @@ function amount(v: unknown, min: number, max: number): number | null {
   const x = n ? Number(n[0]) : NaN
   return x >= min && x <= max ? x : null
 }
-function hash(s: string): string {
+export function hash(s: string): string {
   let h = 5381
   for (let i = 0; i < s.length; i++) h = ((h * 33) ^ s.charCodeAt(i)) >>> 0
   return h.toString(36)

@@ -64,3 +64,29 @@ export async function searchPlace(q: string, { signal, limit = 6, onError }: { s
     return []
   }
 }
+
+export interface Geocoded { lat: number; lng: number; zip: string | null; city: string | null; state: string | null }
+/**
+ * US Census address lookup. It offers script (JSONP) access only, so it runs in a sandboxed frame that cannot see this page or its stored keys.
+ * null = the Census has no such address. Throws LiveError when the service does not answer.
+ */
+export async function geocodeAddress(address: string, { timeout = 15_000 }: { timeout?: number } = {}): Promise<Geocoded | null> {
+  const line = address.replace(/\s(?:#|apt\b|unit\b|ste\b|suite\b)\s*[\w-]+/i, '').trim().slice(0, 200)
+  return cached(`census:${line.toLowerCase()}`, 7 * 86_400_000, () => new Promise<Geocoded | null>((resolve, reject) => {
+    const f = document.createElement('iframe'), id = crypto.randomUUID()
+    const q = new URLSearchParams({ address: line, benchmark: 'Public_AR_Current', format: 'jsonp', callback: 'cb' })
+    const end = (fn: () => void) => { clearTimeout(timer); removeEventListener('message', on); f.remove(); fn() }
+    const on = (e: MessageEvent) => {
+      if (e.source !== f.contentWindow || e.data?.id !== id) return
+      if (e.data.failed) return end(() => reject(new LiveError('network', 'The Census address service did not answer.')))
+      const m = e.data.body?.result?.addressMatches?.[0], lat = Number(m?.coordinates?.y), lng = Number(m?.coordinates?.x), a = m?.addressComponents ?? {}
+      end(() => resolve(m && lat > 17 && lat < 72 && lng < -64 ? { lat, lng, zip: /^\d{5}$/.test(a.zip) ? a.zip : null, city: typeof a.city === 'string' ? a.city.slice(0, 60) : null, state: stateCode(a.state) } : null))
+    }
+    const timer = setTimeout(() => end(() => reject(new LiveError('timeout', 'The Census address service took too long.'))), timeout)
+    addEventListener('message', on)
+    f.setAttribute('sandbox', 'allow-scripts'); f.style.display = 'none'; f.title = 'Address lookup'
+    const url = `https://geocoding.geo.census.gov/geocoder/locations/onelineaddress?${q}`.replace(/&/g, '&amp;')
+    f.srcdoc = `<meta name="referrer" content="no-referrer"><script>function cb(b){parent.postMessage({id:"${id}",body:b},"*")}</script><script src="${url}" onerror='parent.postMessage({id:"${id}",failed:1},"*")'></script>`
+    document.body.append(f)
+  }))
+}

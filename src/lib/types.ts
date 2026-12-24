@@ -70,7 +70,7 @@ export interface Listing {
   address: string; city: string; state: string; zip: string; lat: number|null; lng: number|null
   price: number|null; beds: number|null; baths: number|null; sqft: number|null; lotSqft: number|null; yearBuilt: number|null
   type: string|null; hoa: number|null; dom: number|null; listedDate: string|null; status: string|null
-  photos: string[]; url: string|null; description?: string|null
+  photos: string[]; url: string|null; description?: string|null; text?: string // text = what the user copied from the listing page
   priceHistory?: { date: string; price: number; event: string }[]
   addedAt: number
 }

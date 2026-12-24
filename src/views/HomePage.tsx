@@ -1,8 +1,14 @@
-import { useMemo, useState } from 'react'
+import { useEffect, useMemo, useState } from 'react'
 import { Heart, ExternalLink } from 'lucide-react'
 import type { Core } from '../lib/data'
 import { loadHistory, useAsync } from '../lib/data'
 import { unstash, useStore } from '../lib/store'
+import { review } from '../lib/review'
+import { ReviewCard } from '../components/Review'
+import { getPointFacts } from '../live/point'
+import { geocodeAddress } from '../live/geocode'
+import { miles } from '../lib/format'
+import type { Listing } from '../lib/types'
 import { growthOf, makeScorer, rentOf } from '../lib/score'
 import { invest } from '../lib/finance'
 import { rentcastRent, rentcastValue, portalLinks, type Estimate } from '../live/listings'
@@ -15,9 +21,13 @@ import { Around } from './Place'
 
 const CHECK = ['Roof age and condition', 'Heating and cooling age', 'Foundation cracks or sloping floors', 'Water pressure, drains, sewer scope', 'Electrical panel and wiring', 'Signs of water damage or mold', 'Noise at night and rush hour', 'Phone signal and internet options', 'Insurance quote for this address', 'HOA documents and reserves', 'Permits for past work', 'Rental rules, if you may let it']
 export default function HomePage({ core, id, onMoney }: { core: Core; id: string; onMoney: () => void }) {
-  const l = useStore(s => s.savedHomes.find(h => h.id === id)) ?? unstash(id), saved = useStore(s => s.savedHomes.some(h => h.id === id)), { toggleHome, note, check } = useStore.getState(), notes = useStore(s => s.notes[id] ?? ''), checks = useStore(s => s.checks[id]) ?? []
+  const [, bump] = useState(0), wants = useStore(s => s.wants), answers = useStore(s => s.answers[id])
+  const l = useStore(s => s.savedHomes.find(h => h.id === id)) ?? unstash(id), update = (x: Listing) => { useStore.getState().updateHome(x); bump(n => n + 1) }, saved = useStore(s => s.savedHomes.some(h => h.id === id)), { toggleHome, note, check } = useStore.getState(), notes = useStore(s => s.notes[id] ?? ''), checks = useStore(s => s.checks[id]) ?? []
   const b = useStore(s => s.brief), key = useStore(s => s.settings.rentcastKey), gk = useStore(s => s.settings.googleKey)
-  const z = l ? core.byZip.get(l.zip) ?? null : null, hist = useAsync(() => l?.zip ? loadHistory(l.zip) : Promise.resolve(null), [id]), s = useMemo(() => z ? makeScorer(core, b).score(z) : null, [core, b, z])
+  const z = useMemo(() => { if (!l) return null; const own = core.byZip.get(l.zip); if (own || l.lat == null || l.lng == null) return own ?? null; const p = { lat: l.lat, lng: l.lng }, n = core.zips.reduce((a, c) => miles(p, c) < miles(p, a) ? c : a); return miles(p, n) < 15 ? n : null }, [core, l?.zip, l?.lat, l?.lng]) // eslint-disable-line
+  const facts = useAsync(() => l?.lat != null && l.lng != null ? getPointFacts(l.lat, l.lng) : Promise.resolve(null), [l?.lat, l?.lng])
+  useEffect(() => { if (l && l.lat == null && /^\d/.test(l.address) && l.state) geocodeAddress(`${l.address}, ${l.city}, ${l.state} ${l.zip}`).then(g => { const now = useStore.getState().savedHomes.find(h => h.id === id) ?? unstash(id); if (g && now) update({ ...now, lat: g.lat, lng: g.lng }) }).catch(() => { /* the location section says so */ }) }, [id]) // eslint-disable-line
+  const hist = useAsync(() => z ? loadHistory(z.zip) : Promise.resolve(null), [z?.zip]), s = useMemo(() => z ? makeScorer(core, b).score(z) : null, [core, b, z])
   const [ph, setPh] = useState(0), [offer, setOffer] = useState<number|null>(null), [rent, setRent] = useState<number|null>(null), [vac, setVac] = useState(6), [mnt, setMnt] = useState(1), [mg, setMg] = useState(8), [gr, setGr] = useState<number|null>(null)
   const [avm, setAvm] = useState<{ v?: Estimate|null; r?: Estimate|null; err?: string; busy?: boolean }>({})
   if (!l) return <main className="mx-auto max-w-2xl px-5 py-24"><h1 className="text-3xl font-semibold">That home is no longer loaded.</h1><p className="mt-3 text-ink2">Save homes you like and they will always open.</p><Btn className="mt-6" onClick={() => go('/results')}>Back to matches</Btn></main>
@@ -31,7 +41,9 @@ export default function HomePage({ core, id, onMoney }: { core: Core; id: string
     {!l.photos.length && <p className="mt-3 text-sm text-ink3">No listing photos came with this home, so you are seeing an aerial view. Open the listing and clip it to bring them in.</p>}
     {shots.length > l.photos.length && <p className="mt-2 text-[12px] text-ink3">Aerial: Esri, Maxar, Earthstar Geographics</p>}
     <div className="mt-8 grid gap-10 lg:grid-cols-[minmax(0,1fr)_340px]"><div className="min-w-0">
-      <div className="flex flex-wrap items-start justify-between gap-4"><div>{l.source === 'manual' ? <div className="text-sm text-ink2">Typical home in {l.zip || 'this area'} is {usdK(l.price)}. This home’s own price is not known.</div> : <div className="text-5xl font-semibold tracking-tight">{usd(l.price)}</div>}<h1 className="mt-2 text-lg">{l.address}{l.city ? `, ${l.city}, ${l.state} ${l.zip}` : ''}</h1></div><Btn kind="ghost" aria-pressed={saved} onClick={() => toggleHome(l)}><Heart size={18} className={saved ? 'fill-accent text-accent' : ''} />{saved ? 'Saved' : 'Save'}</Btn></div>
+      <div className="flex flex-wrap items-start justify-between gap-4"><div>{l.source === 'manual' ? <div className="text-sm text-ink2">Typical home in {l.zip || 'this area'} is {usdK(l.price)}. This home’s own price is not known.</div> : <div className="text-5xl font-semibold tracking-tight">{l.price == null ? 'Price not added' : usd(l.price)}</div>}<h1 className="mt-2 text-lg">{l.address}{l.city ? `, ${l.city}, ${l.state} ${l.zip}` : ''}</h1></div><Btn kind="ghost" aria-pressed={saved} onClick={() => toggleHome(l)}><Heart size={18} className={saved ? 'fill-accent text-accent' : ''} />{saved ? 'Saved' : 'Save'}</Btn></div>
+      {z && z.zip !== l.zip && <p className="mt-2 text-sm text-ink3">{l.zip} has no market data of its own, so area figures come from neighboring {z.zip}.</p>}
+      {l.source !== 'manual' && <ReviewCard key={id} l={l} price={price || null} onChange={update} r={review({ l, price: price || null, b, wants, answers: answers ?? {}, z, live: core.rate, rent: useRent, facts, vacancyPct: vac, maintenancePct: mnt, mgmtPct: mg })} />}
       <div className="mt-7 grid grid-cols-2 gap-6 sm:grid-cols-4"><Stat label="Bedrooms" value={num(l.beds)} /><Stat label="Bathrooms" value={num(l.baths, 1)} /><Stat label="Living area" value={l.sqft ? `${num(l.sqft)} sq ft` : '–'} /><Stat label="Lot" value={l.lotSqft ? l.lotSqft > 21780 ? `${num(l.lotSqft / 43560, 2)} acres` : `${num(l.lotSqft)} sq ft` : '–'} /><Stat label="Built" value={l.yearBuilt ?? '–'} /><Stat label="Type" value={l.type ?? '–'} /><Stat label="HOA" value={l.hoa == null ? 'Not listed' : `${usd(l.hoa)}/mo`} /><Stat label="Days listed" value={num(l.dom)} /></div>
       {l.description && <p className="mt-7 max-w-[70ch] whitespace-pre-line leading-relaxed text-ink2">{l.description}</p>}
       {l.source !== 'manual' && <Section title="Is the price fair?" note="ZIP figures from Redfin and Zillow. They describe the whole ZIP, so condition, size and lot explain some of any gap."><div className="max-w-2xl"><BarList format={n => usd(n)} items={[{ label: 'This home, per sq ft', value: ppsf, ref: z?.ppsf ?? undefined, refLabel: `Median in ${l.zip}`, good: 'low' }]} /></div>{ppsf && z?.ppsf ? <p className="mt-4 text-ink2">That is <b className={ppsf <= z.ppsf ? 'text-up' : 'text-down'}>{pct(Math.abs(ppsf / z.ppsf - 1) * 100, 0)} {ppsf <= z.ppsf ? 'below' : 'above'}</b> the median sale per square foot nearby.{z.saleToList ? ` Homes here sell for ${pct(z.saleToList)} of asking on average.` : ''}</p> : null}

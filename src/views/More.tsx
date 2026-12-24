@@ -1,9 +1,10 @@
 import { useEffect, useRef, useState } from 'react'
 import type { Core } from '../lib/data'
 import { loadHistory, useAsync } from '../lib/data'
-import { stash, useStore } from '../lib/store'
+import { unstash, useStore } from '../lib/store'
 import { investZip, makeScorer } from '../lib/score'
 import { buildBookmarklet, parseClip } from '../live/listings'
+import { refresh } from '../live/link'
 import { DotPlot, PriceChart, ScoreRing } from '../charts'
 import { num, pct, usd, usdK } from '../lib/format'
 import { Btn, Delta, Section, Skel, go } from '../components/ui'
@@ -41,6 +42,6 @@ export function Sources({ core }: { core: Core }) {
 }
 export function Clip({ d }: { d: string }) {
   const [l] = useState<Listing|null>(() => parseClip(d)), save = useStore(s => s.toggleHome)
-  useEffect(() => { if (!l) return; stash([l]); if (!useStore.getState().savedHomes.some(h => h.id === l.id)) save(l); location.replace(`#/home/${encodeURIComponent(l.id)}`) }, [l]) // eslint-disable-line
+  useEffect(() => { if (!l) return; const { savedHomes, updateHome } = useStore.getState(), old = savedHomes.find(h => h.id === l.id), now = refresh(old ?? unstash(l.id), l); updateHome(now); if (!old) save(now); location.replace(`#/home/${encodeURIComponent(l.id)}`) }, [l]) // eslint-disable-line
   return <main className="mx-auto max-w-2xl px-5 py-24"><h1 className="text-3xl font-semibold">{l ? 'Opening your clipped home…' : 'That page could not be read as a listing.'}</h1>{!l && <><p className="mt-3 text-ink2">Open the page for a single home, wait for it to finish loading, then press the clipper again.</p><Btn className="mt-6" onClick={() => go('/results')}>Back to matches</Btn></>}</main>
 }

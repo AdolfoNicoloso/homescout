@@ -27,3 +27,7 @@ Market data is prebuilt into `public/data` and refreshed on the 20th of each mon
 | OpenStreetMap, OpenFreeMap, Esri, Wikipedia | Places, maps, aerials, photos |
 
 Listing feeds need your own key (stored only in your browser), or use the clipper bookmark. Missing data is shown as missing, never estimated. Not financial advice.
+
+## Review a listing
+
+Paste a Zillow, Redfin, Realtor.com, Homes.com or Trulia link on the Review page. The address is read from the link itself (nothing is fetched from the listing site) and located with the US Census geocoder. Price and features come from pasted listing text, the clipper, a RentCast key or typing. The verdict rules are in `src/lib/review.ts`.

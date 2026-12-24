@@ -42,7 +42,7 @@ export default function Quiz({ core }: { core: Core }) {
 
   if (i < 0) return <main className="mx-auto grid min-h-[calc(100dvh-72px)] max-w-6xl content-center gap-10 px-5 py-10 md:grid-cols-[1.15fr_1fr] md:items-center">
     <div><h1 className="text-[clamp(2.6rem,6.5vw,5rem)] font-semibold leading-[1.02] tracking-[-.035em] text-balance">Find the right place to buy.</h1><p className="mt-5 max-w-[46ch] text-lg leading-relaxed text-ink2">Answer eight questions. HomeScout compares {num(core.zips.length)} ZIP codes on price, crime, schools, walkability, rent and disaster risk, then shows what fits your money.</p>
-      <div className="mt-8 flex flex-wrap gap-3"><Btn className="px-8" onClick={() => { reset(); setDir(1); setI(0) }}>Start the questions<ArrowRight size={18} /></Btn>{done && <Btn kind="ghost" onClick={() => go('/results')}>Back to my last results</Btn>}</div></div>
+      <div className="mt-8 flex flex-wrap gap-3"><Btn className="px-8" onClick={() => { reset(); setDir(1); setI(0) }}>Start the questions<ArrowRight size={18} /></Btn><Btn kind="ghost" onClick={() => go('/review')}>Review a listing</Btn>{done && <Btn kind="quiet" onClick={() => go('/results')}>Back to my last results</Btn>}</div></div>
     <div className="rounded-3xl bg-surface p-7 ring-1 ring-line"><CeilingSummary live={core.rate} usTax={core.meta.us.medians.taxRate} /><p className="mt-5 text-[13px] text-ink3">An example using {done ? 'your last' : 'starter'} numbers. You set your own next.</p></div></main>
 
   return <main className="mx-auto flex min-h-[calc(100dvh-72px)] max-w-4xl flex-col px-5 pb-28 pt-6">
