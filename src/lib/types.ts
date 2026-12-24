@@ -76,13 +76,26 @@ export interface Listing {
 }
 
 /** ===== Questionnaire answers ===== */
+/** The buyer's money, editable everywhere in the app. The price ceiling is DERIVED per ZIP from these + that ZIP's real tax rate + live mortgage rate. */
+export interface Money {
+  downMode: 'cash'|'pct'; downCash: number; downPct: number   // the active one is chosen by downMode
+  monthly: number            // ideal ALL-IN monthly payment: P&I + tax + insurance + PMI + HOA + other
+  hoa: number                // expected $/mo
+  insuranceRate: number      // annual homeowner insurance as % of price (user-adjustable assumption, default 0.6)
+  other: { label: string; amount: number }[]  // any other $/mo to include (utilities, maintenance...)
+  rate: number|null          // null = live FRED 30y (15y: null uses 30y)
+  taxRate: number|null       // null = the ZIP's Census effective rate
+  term: 15|20|30
+  maxPrice: number|null      // optional hard cap on price
+  income: number|null        // annual gross, optional, for debt-to-income
+}
 export type Purpose = 'home'|'invest'|'both'|'househack'
 export type Strategy = 'cashflow'|'appreciation'|'balanced'|'str'
 export type Priority = 'safety'|'schools'|'walk'|'value'|'growth'|'cashflow'|'climate'|'quiet'|'commute'|'community'|'taxes'
 export interface Brief {
   purpose: Purpose; strategy: Strategy
   where: { mode: 'anywhere'|'states'|'near'; states: string[]; place?: { label: string; lat: number; lng: number }; radius: number }
-  budget: number; downPct: number; income: number|null; maxMonthly: number|null; creditRate: number|null
+  money: Money
   types: PropertyType[]; beds: number; baths: number; minSqft: number|null; newerThan: number|null
   household: 'solo'|'couple'|'kids'|'planning'|'multigen'
   density: 'urban'|'suburban'|'rural'|'any'
