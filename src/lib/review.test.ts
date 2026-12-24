@@ -18,6 +18,9 @@ describe('parseLink', () => {
     expect(at('https://www.homes.com/property/1100-congress-ave-austin-tx/abc123xyz/')).toEqual(['Homes.com', '1100 Congress Ave', 'Austin', 'TX', ''])
     expect(at('https://www.trulia.com/home/1100-congress-ave-austin-tx-78701-29384756')).toEqual(['Trulia', '1100 Congress Ave', 'Austin', 'TX', '78701'])
   })
+  it('reads the reported Ventura link', () => {
+    expect(at('https://www.zillow.com/homedetails/87-W-Shoshone-St-Ventura-CA-93001/61287897_zpid/')).toEqual(['Zillow', '87 W Shoshone St', 'Ventura', 'CA', '93001'])
+  })
   it('falls back to the street word when the city is unknown, and strips tracking', () => {
     expect(at('zillow.com/homedetails/12-Oak-Ln-Smallville-KS-67524/1_zpid/')).toEqual(['Zillow', '12 Oak Ln', 'Smallville', 'KS', '67524'])
     expect(parseLink('https://www.redfin.com/TX/Austin/1-A-St-78701/home/3?utm=1#x')!.url).toBe('https://www.redfin.com/TX/Austin/1-A-St-78701/home/3')
@@ -105,6 +108,7 @@ describe('review', () => {
     const r = run({ price: 330000, wants: { solar: 'must' } }); expect(r.title).toBe('Promising, but confirm first'); expect(r.asks.join()).toContain('solar')
     expect(run({ price: 330000, wants: { solar: 'must' }, answers: { solar: true } }).tone).toBe('up')
     expect(run({ price: null }).title).toBe('Add the asking price')
+    const dear = run({ price: null, z: { ...z, value: 963423 } as Zip }); expect(dear.title).toBe('Probably over your budget'); expect(dear.why).toContain('$963,423')
     expect(run({ price: 330000, facts: null, b: { ...defaultBrief, dealbreakers: ['flood'] } }).tone).toBe('mid')
   })
   it('judges investments on cash flow', () => {

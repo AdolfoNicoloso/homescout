@@ -1,5 +1,5 @@
 import { useState } from 'react'
-import { Check as Yes, CircleHelp, Info, Plus, TriangleAlert, X } from 'lucide-react'
+import { Check as Yes, CircleHelp, ExternalLink, Info, Plus, TriangleAlert, X } from 'lucide-react'
 import type { Listing, PropertyType } from '../lib/types'
 import { useStore } from '../lib/store'
 import { FEATURES, featureLabel, type Check, type Review, type Status } from '../lib/review'
@@ -22,13 +22,19 @@ const TYPES: PropertyType[] = ['Single Family', 'Condo', 'Townhouse', 'Multi-Fam
 export function DetailsForm({ l, onChange }: { l: Listing; onChange: (l: Listing) => void }) {
   const [t, setT] = useState(''), [msg, setMsg] = useState('')
   const f = (k: 'price' | 'beds' | 'baths' | 'sqft' | 'yearBuilt' | 'hoa') => ({ value: l[k], onChange: (n: number | null) => onChange({ ...l, [k]: n }) })
-  const read = () => {
-    const found = Object.entries(parseDetails(t)).filter(([, v]) => v !== null)
-    onChange({ ...l, ...Object.fromEntries(found), text: ownText(t).slice(0, 8000) }); setT('')
-    setMsg(found.length ? `Read ${found.length} details. Check them against the listing.` : 'No price or details found in that text. Fill in what you know below.')
+  const read = (raw: string) => {
+    const found = Object.entries(parseDetails(raw)).filter(([, v]) => v !== null), house = /^\d+/.exec(l.address)?.[0]
+    if (!found.length) { setT(raw.slice(0, 2000)); return setMsg('No price or details found in that text. Copy the whole listing page, or fill in what you know below.') }
+    onChange({ ...l, ...Object.fromEntries(found), text: ownText(raw).slice(0, 8000) }); setT('')
+    setMsg(`Read ${found.length} detail${found.length > 1 ? 's' : ''}. Check them against the listing.${house && !new RegExp(`\\b${house}\\b`).test(raw) ? ` That text never mentions ${l.address}, so make sure it is the same home.` : ''}`)
   }
-  return <div className="space-y-6"><div><label className="block text-sm text-ink2">Paste the listing’s text<textarea value={t} onChange={e => setT(e.target.value)} rows={3} placeholder="On the listing page, select all, copy, then paste here. Price, size, HOA and features are filled in for you." className="mt-1.5 w-full rounded-xl bg-raised p-4 text-[15px] text-ink outline-none focus-visible:outline-2 focus-visible:outline-accent" /></label>
-    <div className="mt-2 flex flex-wrap items-center gap-3"><Btn kind="ghost" disabled={!t.trim()} onClick={read}>Read this text</Btn><span role="status" className="text-sm text-ink2">{msg}</span></div></div>
+  const clip = async () => { try { const c = await navigator.clipboard.readText(); if (c.trim()) read(c); else setMsg('Your clipboard is empty. Copy the listing page first.') } catch { setMsg('Your browser blocked clipboard access. Paste into the box instead.') } }
+  return <div className="space-y-6"><div><h3 className="font-semibold">Fill it in from the listing</h3>
+    <ol className="mt-3 space-y-3 text-sm"><li className="flex flex-wrap items-center gap-x-3 gap-y-2"><span className="text-ink3">1</span>{l.url ? <a href={l.url} target="_blank" rel="noreferrer" className="inline-flex min-h-11 items-center gap-2 rounded-full border border-line px-4 font-semibold hover:bg-raised">Open the listing<ExternalLink size={14} /></a> : 'Open the listing'}</li>
+      <li className="flex gap-3"><span className="text-ink3">2</span><span>Select everything on that page and copy it. On Mac, press Command A, then Command C.</span></li><li className="flex flex-wrap items-center gap-x-3 gap-y-2"><span className="text-ink3">3</span><Btn onClick={clip}>Paste what I copied</Btn></li></ol>
+    <label className="mt-4 block text-sm text-ink2">Or paste it here<textarea value={t} onChange={e => setT(e.target.value)} onPaste={e => { const c = e.clipboardData.getData('text'); if (c.trim()) { e.preventDefault(); read(c) } }} rows={2} className="mt-1.5 w-full rounded-xl bg-raised p-4 text-[15px] text-ink outline-none focus-visible:outline-2 focus-visible:outline-accent" /></label>
+    <div className="mt-2 flex flex-wrap items-center gap-3">{t.trim() && <Btn kind="ghost" onClick={() => read(t)}>Read this text</Btn>}<span role="status" className="text-sm text-ink">{msg}</span></div>
+    <p className="mt-2 text-[13px] text-ink3">Reviewing several homes? The <a className="underline underline-offset-4 hover:text-ink" href="#/sources">clipper bookmark</a> sends a listing here in one click.</p></div>
     <div className="grid grid-cols-2 gap-4 sm:grid-cols-3"><NumField label="Asking price" prefix="$" step={5000} {...f('price')} /><NumField label="HOA per month" prefix="$" step={10} placeholder="Unknown" {...f('hoa')} /><NumField label="Living area" suffix="sq ft" step={50} {...f('sqft')} /><NumField label="Bedrooms" max={50} {...f('beds')} /><NumField label="Bathrooms" step={.5} max={50} {...f('baths')} /><label className="block"><span className="text-sm text-ink2">Year built</span><input inputMode="numeric" value={l.yearBuilt ?? ''} onChange={e => onChange({ ...l, yearBuilt: parseInt(e.target.value.replace(/\D/g, '').slice(0, 4)) || null })} className="num mt-1.5 h-12 w-full rounded-xl bg-raised px-4 outline-none focus-visible:outline-2 focus-visible:outline-accent" /></label></div>
     <div className="flex flex-wrap gap-2">{TYPES.map(x => <Chip key={x} on={l.type === x} onClick={() => onChange({ ...l, type: l.type === x ? null : x })}>{x}</Chip>)}</div></div>
 }

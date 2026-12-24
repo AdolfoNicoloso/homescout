@@ -88,7 +88,10 @@ export function review({ l, price, b, wants, answers, z, live, rent, facts, vaca
   const names = (a: Check[]) => a.slice(0, 3).map(x => x.label.toLowerCase()).join(', '), gap = price ? (1 - cap / price) * 100 : 0
   const out = (tone: Review['tone'], title: string, why: string): Review => ({ tone, title, why, checks: c, cap, asks: [...new Set(c.filter(x => x.status === 'unknown' && x.ask).map(x => x.ask!))] })
   if (deal.length) return out('down', 'Not a match', `It misses ${deal.length === 1 ? 'something you ruled out or must have' : `${deal.length} things you ruled out or must have`}: ${names(deal)}.${price && cap < price ? ` It is also over your budget: ${usd(cap)} is the most that stays on target.` : ''}`)
-  if (!price) return out('none', 'Add the asking price', `Nothing rules it out so far. The most you could pay here and stay on target is ${usd(cap)}.`)
+  if (!price) {
+    const typical = z?.value ?? null, far = typical != null && typical > cap * 1.15
+    return out(far ? 'mid' : 'none', far ? 'Probably over your budget' : 'Add the asking price', `${typical != null ? `A typical home in ${z!.zip} is worth ${usd(typical)}, and` : 'Nothing rules it out so far, and'} the most you could pay here and stay on target is ${usd(cap)}. Add the asking price for a real verdict.`)
+  }
   if (money.length) return cap >= price * .9 && cap < price ? out('mid', `Worth it at ${usd(cap)} or less`, `At ${usd(price)} the payment is over your target. You would need about ${pct(gap, gap < 1 ? 1 : 0)} off.${open.length ? ` Also confirm: ${names(open)}.` : ''}`)
     : cap < price ? out('down', 'Over your budget', `The most you could pay and stay on target is ${usd(cap)}, ${pct(gap, 0)} below this price.`) : out('down', 'Too much of your income', `The payment meets your target, but it takes a large share of the income you entered.`)
   if (other.length) return out('down', 'Does not earn enough', `You asked for monthly income, and this loses money at the rent shown.`)
