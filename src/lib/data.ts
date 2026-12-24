@@ -2,10 +2,17 @@ import { useEffect, useState } from 'react'
 import type { CrimeFile, HistoryFile, Hood, HoodsFile, MetaFile, Zip, ZipField, ZipHistory, ZipsFile } from './types'
 
 const base = import.meta.env.BASE_URL + 'data/'
+/** Static hosting answers the odd 503, so retry anything but a real 404. */
+async function getJson(path: string, tries = 3): Promise<unknown> {
+  for (let i = 0; ; i++) {
+    try { const r = await fetch(base + path); if (r.ok) return await r.json(); if (r.status === 404) throw Object.assign(new Error(`${path}: 404`), { final: true }); throw new Error(`${path}: ${r.status}`) }
+    catch (e) { if (i + 1 >= tries || (e as { final?: boolean }).final) throw e; await new Promise(r => setTimeout(r, 600 * 2 ** i)) }
+  }
+}
 const cache = new Map<string, Promise<unknown>>()
 function load<T>(path: string): Promise<T> {
   let p = cache.get(path)
-  if (!p) { p = fetch(base + path).then(r => { if (!r.ok) throw new Error(`${path}: ${r.status}`); return r.json() }); cache.set(path, p); p.catch(() => cache.delete(path)) }
+  if (!p) { p = getJson(path); cache.set(path, p); p.catch(() => cache.delete(path)) }
   return p as Promise<T>
 }
 export interface Core { zips: Zip[]; byZip: Map<string, Zip>; meta: MetaFile; rate: number|null; rateDate: string|null; rank: (f: ZipField, v: number|null) => number|null }
